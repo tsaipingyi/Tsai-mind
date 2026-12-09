@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { offsetLabel } from '@tsai-mind/core';
 import type { NodeStatus } from '@tsai-mind/core';
 import { api } from '../api/client';
 import type { Activity } from '../api/types';
@@ -45,6 +46,8 @@ function fieldChange(k: string, v: unknown): string {
   if (k === 'description') return '改了描述';
   if (k === 'dueDate' || k === 'startDate') return `${label} → ${v ? fmtDate(String(v)) : '空'}`;
   if (k === 'lastNudgedAt') return '催办';
+  if (k === 'anchorId') return v ? '设为相对排期' : '解除了相对排期';
+  if (k === 'offsetDays') return typeof v === 'number' ? `${label} → ${offsetLabel(v)}` : `改了${label}`;
   return `改了${label}`;
 }
 
@@ -86,7 +89,8 @@ export function describeActivity(a: Activity): string {
     case 'update_node':
     case 'update': {
       const fields = p.fields as Record<string, { from: unknown; to: unknown }> | undefined;
-      if (fields) return Object.entries(fields).map(([k, v]) => fieldChange(k, v?.to)).join('，');
+      const moved = typeof p.shifted === 'number' && p.shifted > 0 ? `，连动 ${p.shifted} 件任务` : '';
+      if (fields) return Object.entries(fields).map(([k, v]) => fieldChange(k, v?.to)).join('，') + moved;
       const patch = (p.patch ?? p) as Record<string, unknown>;
       const keys = Object.keys(patch).filter((k) => k in FIELD_LABEL);
       return keys.length ? keys.map((k) => fieldChange(k, patch[k])).join('，') : '更新了节点';

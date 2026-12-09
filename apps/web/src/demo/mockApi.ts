@@ -160,7 +160,7 @@ interface SlipInfo {
   days: number;
 }
 
-const GUARDED_FIELD_NAMES = ['dueDate', 'startDate', 'ownerId', 'status'] as const;
+const GUARDED_FIELD_NAMES = ['dueDate', 'startDate', 'ownerId', 'status', 'anchorId', 'offsetDays'] as const;
 const DEFAULT_NUDGE_TEMPLATE = '关于「{title}」，原定 {due}，现在进度 {progress}%，方便同步一下进展吗？';
 const DEMO_PREFIX = '（演示回答）';
 
@@ -1159,7 +1159,9 @@ function activityFor(op: Op, before: TNode | undefined, changed: TNode[]): { kin
       const fields: Record<string, { from: unknown; to: unknown }> = {};
       for (const k of Object.keys(op.patch) as (keyof NodePatch)[]) fields[k] = { from: before?.[k] ?? null, to: op.patch[k] };
       const onlyNudge = Object.keys(op.patch).length === 1 && op.patch.lastNudgedAt !== undefined;
-      return { kind: onlyNudge ? 'nudged' : 'field_changed', payload: { title: before?.title, fields } };
+      // tasks pinned to this node's date moved with it (relative scheduling)
+      const shifted = changed.filter((n) => n.id !== op.nodeId).length;
+      return { kind: onlyNudge ? 'nudged' : 'field_changed', payload: { title: before?.title, fields, ...(shifted ? { shifted } : {}) } };
     }
     case 'move_node':
       return { kind: 'moved', payload: { title: before?.title, from: before?.parentId ?? null, to: op.parentId } };

@@ -3152,3 +3152,32 @@ button.cloud-pill:hover {
 .ph-send.stop {
   font-size: 14px;
 }
+
+/* 相对排期 (D-n) */
+.anchor-block {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.anchor-block select {
+  width: 100%;
+}
+.anchor-days {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.anchor-days input {
+  width: 72px;
+}
+.anchor-chip {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--orange-soft, rgba(240, 130, 40, 0.14));
+  color: var(--orange-deep, #b5521b);
+  white-space: nowrap;
+}

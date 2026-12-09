@@ -3,7 +3,7 @@ import { isOverdue } from '@tsai-mind/core';
 import { nodeMatches, useProject } from '../state/project';
 import { computeLayout, connectorPath, H_GAP, NODE_W, V_GAP, type LayoutNode, type Side } from './layout';
 import { Avatar, ProgressRing } from '../components/ui';
-import { fmtRange, today } from '../lib/util';
+import { anchorTag, fmtRange, today } from '../lib/util';
 import { TitleInput } from './TitleInput';
 
 interface View {
@@ -442,6 +442,11 @@ export function MindMap({ onOpen, readOnly = false }: { onOpen?: (id: string) =>
               <div className="s">
                 {n.ownerId !== null && <Avatar contact={owner} ownerId={n.ownerId} />}
                 <span className={`d${overdue ? ' overdue' : ''}`}>{range}</span>
+                {anchorTag(store, n) && (
+                  <span className="anchor-chip mono" title={`跟随「${store.get(n.anchorId!)?.title ?? ''}」`}>
+                    {anchorTag(store, n)}
+                  </span>
+                )}
                 <span className="p">
                   <ProgressRing progress={progress} status={status} />
                   {progress}%

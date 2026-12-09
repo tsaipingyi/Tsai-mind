@@ -7,6 +7,8 @@ export const nodeKind = z.enum(['goal', 'task', 'milestone', 'note']);
 export const nodeStatus = z.enum(['todo', 'in_progress', 'blocked', 'waiting', 'done']);
 export const rollupMode = z.enum(['auto', 'manual']);
 export const actor = z.enum(['user', 'claude', 'system']);
+/** D-n: whole days before the anchor's due date (negative = after). */
+export const offsetDays = z.number().int().min(-3660).max(3660);
 
 export const nodePatch = z
   .object({
@@ -25,6 +27,8 @@ export const nodePatch = z
     tags: z.array(z.string()),
     lastNudgedAt: z.string().nullable(),
     side: z.enum(['left', 'right']).nullable(),
+    anchorId: uuid.nullable(),
+    offsetDays: offsetDays.nullable(),
   })
   .partial()
   .strict();
@@ -48,6 +52,8 @@ export const newNodeInput = z.object({
   priority: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).optional(),
   tags: z.array(z.string()).optional(),
   side: z.enum(['left', 'right']).nullable().optional(),
+  anchorId: uuid.nullable().optional(),
+  offsetDays: offsetDays.nullable().optional(),
 });
 
 const opBase = { opId: uuid, clientId: z.string().min(1), projectId: uuid, actor, at: z.string() };

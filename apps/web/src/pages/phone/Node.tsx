@@ -6,7 +6,7 @@ import { useProject } from '../../state/project';
 import { activityActor } from '../../api/types';
 import { describeActivity, useNodeActivity } from '../../editor/activity';
 import { BackChevron, Chevron, Empty, MoreRow, PendingCard, PhoneBtn, PhoneStatusPill, Sheet, StatusDot } from '../../components/phone';
-import { contactName, daysAgo, fmtDate, relTime, today } from '../../lib/util';
+import { anchorTag, contactName, daysAgo, fmtDate, relTime, today } from '../../lib/util';
 import { shareOrCopy } from '../../lib/share';
 
 /** The four statuses on the pill row; 等待中 lives under 更多. */
@@ -193,6 +193,11 @@ export function PhoneNodePage() {
             {showDue ? fmtDate(showDue) : <span className="faint">未设</span>}
             {overdue ? ` · 逾期 ${overdueDays} 天` : ''}
             {derivedDates ? <span className="ph-note"> 由子节点推导</span> : null}
+            {anchorTag(store, node) ? (
+              <span className="anchor-chip" style={{ marginLeft: 6 }} data-testid="anchor-tag">
+                {anchorTag(store, node)} · 跟随「{store.get(node.anchorId!)?.title}」
+              </span>
+            ) : null}
           </span>
           <Chevron />
           <input type="date" className="ph-date-input" value={showDue ?? ''} disabled={derivedDates} onChange={(e) => updateNode(node.id, { dueDate: e.target.value || null })} aria-label="截止" />

@@ -1,4 +1,4 @@
-import { daysBetween, shortDate, toISODate } from '@tsai-mind/core';
+import { daysBetween, offsetLabel, shortDate, toISODate } from '@tsai-mind/core';
 import type { Contact, ISODate, NodeStatus, TNode } from '@tsai-mind/core';
 
 export const STATUS_LABEL: Record<NodeStatus, string> = {
@@ -35,6 +35,8 @@ export const FIELD_LABEL: Record<string, string> = {
   startDate: '开始日',
   dueDate: '截止日',
   dateMode: '日期模式',
+  anchorId: '跟随节点',
+  offsetDays: '提前天数',
   estimateHours: '预估工时',
   priority: '优先级',
   tags: '标签',
@@ -42,6 +44,12 @@ export const FIELD_LABEL: Record<string, string> = {
   delete: '删除',
   status_done: '标记完成',
 };
+
+/** `D-14` when the node's due date is pinned to a live anchor node, else null. */
+export function anchorTag(store: { live(id: string): TNode | undefined }, n: TNode): string | null {
+  if (!n.anchorId || n.offsetDays == null || !store.live(n.anchorId)) return null;
+  return offsetLabel(n.offsetDays);
+}
 
 export function today(): ISODate {
   return toISODate(new Date());
@@ -98,6 +106,7 @@ export function valueLabel(field: string, v: unknown, contacts: Contact[]): stri
   if (field === 'kind') return KIND_LABEL[v as TNode['kind']] ?? String(v);
   if (field === 'dueDate' || field === 'startDate') return fmtDate(String(v));
   if (field === 'progress') return `${v}%`;
+  if (field === 'offsetDays' && typeof v === 'number') return offsetLabel(v);
   if (field === 'side') return v === 'left' ? '左侧' : v === 'right' ? '右侧' : '自动';
   if (Array.isArray(v)) return v.join(', ');
   if (typeof v === 'boolean') return v ? '是' : '否';

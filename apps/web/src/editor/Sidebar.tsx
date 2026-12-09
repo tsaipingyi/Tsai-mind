@@ -7,6 +7,7 @@ import { StatusPill } from '../components/ui';
 import { FIELD_LABEL, KIND_LABEL, copyText, fmtDate, relTime, valueLabel } from '../lib/util';
 import { toast } from '../state/toast';
 import { describeActivity, useNodeActivity } from './activity';
+import { AnchorBlock } from './AnchorBlock';
 
 export function Sidebar() {
   const projectId = useProject((s) => s.projectId);
@@ -293,6 +294,7 @@ export function Sidebar() {
             {kidDue && node.dueDate && kidDue > node.dueDate && <span className="red"> · 子节点超出截止日</span>}
           </div>
         )}
+        <AnchorBlock node={node} store={store} rev={rev} editable={!(hasKids && datesAuto)} onPatch={(p) => updateNode(node.id, p)} />
       </section>
 
       <section>

@@ -2,7 +2,7 @@ import type { Contact, ISODate, NewNodeInput, NodeKind, NodePatch, NodeStatus, O
 import { NODE_STATUSES } from './types.js';
 import type { TreeStore } from './store.js';
 import { rankBetween } from './rank.js';
-import { shortDate } from './dates.js';
+import { offsetLabel, shortDate } from './dates.js';
 
 /**
  * Outline format (one node per line, indentation = hierarchy):
@@ -162,6 +162,12 @@ export function parseOutline(text: string, opts: ParseOptions): ParseResult {
         tokens.pop();
         continue;
       }
+      // "D-14": the node follows another node's date (relative scheduling). Shown by serializeOutline for
+      // context only; pinning is changed with anchor_id / offset_days, so the token is accepted and ignored.
+      if (/^D[-+]\d{1,4}$/.test(tok)) {
+        tokens.pop();
+        continue;
+      }
       const dt = parseDateToken(tok, opts.year);
       if (dt) {
         line.startDate = dt.start;
@@ -237,6 +243,7 @@ export function serializeOutline(store: TreeStore, rootId: string | null, opts: 
     const progress = d ? d.progress : n.status === 'done' ? 100 : n.progress;
     if (status !== 'done' && status !== 'todo' && progress > 0) parts.push(`${progress}%`);
     else if (status === 'todo' && progress > 0) parts.push(`${progress}%`);
+    if (n.anchorId && n.offsetDays != null && store.live(n.anchorId)) parts.push(offsetLabel(n.offsetDays));
     const deps = opts.deps?.get(n.id);
     if (deps && deps.length) {
       const titles = deps.map((id) => store.get(id)?.title ?? id);

@@ -28,6 +28,8 @@ export function rowToNode(r: Row): TNode {
     tags: (r.tags as string[]) ?? [],
     lastNudgedAt: iso(r.last_nudged_at),
     side: (r.side as TNode['side']) ?? null,
+    anchorId: (r.anchor_id as string | null) ?? null,
+    offsetDays: r.offset_days == null ? null : Number(r.offset_days),
     version: Number(r.version),
     createdAt: iso(r.created_at)!,
     updatedAt: iso(r.updated_at)!,
@@ -56,6 +58,8 @@ export function nodeToRow(n: TNode): Row {
     tags: n.tags,
     last_nudged_at: n.lastNudgedAt,
     side: n.side ?? null,
+    anchor_id: n.anchorId ?? null,
+    offset_days: n.offsetDays ?? null,
     version: n.version,
     created_at: n.createdAt,
     updated_at: n.updatedAt,
@@ -66,7 +70,7 @@ export function nodeToRow(n: TNode): Row {
 export const NODE_COLUMNS = [
   'id', 'project_id', 'parent_id', 'rank', 'title', 'description', 'kind', 'owner_id', 'status', 'progress',
   'progress_mode', 'start_date', 'due_date', 'date_mode', 'estimate_hours', 'priority', 'tags', 'last_nudged_at', 'side',
-  'version', 'created_at', 'updated_at', 'deleted_at',
+  'anchor_id', 'offset_days', 'version', 'created_at', 'updated_at', 'deleted_at',
 ] as const;
 
 export function rowToContact(r: Row): Contact & { avatarUrl: string | null; createdAt: string } {

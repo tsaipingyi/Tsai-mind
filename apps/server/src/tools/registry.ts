@@ -62,6 +62,8 @@ const SNAKE_TO_CAMEL: Record<string, keyof NodePatch> = {
   estimate_hours: 'estimateHours',
   progress_mode: 'progressMode',
   date_mode: 'dateMode',
+  anchor_id: 'anchorId',
+  offset_days: 'offsetDays',
 };
 
 /** Accept snake_case or camelCase keys in a patch. */
@@ -96,6 +98,17 @@ const patchSchema = z
     priority: z.number().int().min(1).max(4),
     tags: z.array(z.string()),
     side: z.enum(['left', 'right']).nullable().describe('mind-map side of a top-level branch; null = automatic'),
+    anchor_id: z
+      .string()
+      .nullable()
+      .describe("relative scheduling: node whose due date this one follows (e.g. a launch milestone); moving that date moves this node too. null = fixed dates"),
+    offset_days: z
+      .number()
+      .int()
+      .min(-3660)
+      .max(3660)
+      .nullable()
+      .describe('D-n: days before the anchor\'s due date (negative = after). Setting it moves due_date to anchor − n'),
   })
   .partial();
 

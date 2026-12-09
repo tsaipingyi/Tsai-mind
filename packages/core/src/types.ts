@@ -32,6 +32,14 @@ export interface TNode {
   lastNudgedAt: ISOTime | null;
   /** mind-map side for a direct child of the root (ignored elsewhere); null/absent = automatic */
   side?: NodeSide | null;
+  /**
+   * Relative scheduling: this node's dates follow another node's dueDate (usually a launch milestone).
+   * When the anchor's dueDate moves by N days, this node moves by N days too (see TreeStore.apply).
+   * null/absent = fixed dates.
+   */
+  anchorId?: string | null;
+  /** Days BEFORE the anchor's dueDate (D-n): dueDate = anchor.dueDate − offsetDays. Negative = after. null when unanchored. */
+  offsetDays?: number | null;
   version: number;
   createdAt: ISOTime;
   updatedAt: ISOTime;
@@ -102,6 +110,8 @@ export type NodePatch = Partial<
     | 'tags'
     | 'lastNudgedAt'
     | 'side'
+    | 'anchorId'
+    | 'offsetDays'
   >
 >;
 
@@ -121,6 +131,8 @@ export const PATCHABLE_FIELDS: readonly (keyof NodePatch)[] = [
   'tags',
   'lastNudgedAt',
   'side',
+  'anchorId',
+  'offsetDays',
 ];
 
 /** Input for creating a node. Missing fields get defaults. */
@@ -143,6 +155,8 @@ export interface NewNodeInput {
   priority?: 1 | 2 | 3 | 4;
   tags?: string[];
   side?: NodeSide | null;
+  anchorId?: string | null;
+  offsetDays?: number | null;
 }
 
 interface OpBase {

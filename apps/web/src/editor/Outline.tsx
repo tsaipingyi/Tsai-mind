@@ -3,7 +3,7 @@ import { isOverdue } from '@tsai-mind/core';
 import type { TNode } from '@tsai-mind/core';
 import { nodeMatches, useProject } from '../state/project';
 import { Avatar, ProgressRing, StatusPill } from '../components/ui';
-import { fmtRange, today } from '../lib/util';
+import { anchorTag, fmtRange, today } from '../lib/util';
 import { TitleInput } from './TitleInput';
 
 interface Row {
@@ -122,6 +122,11 @@ export function OutlineView() {
               </span>
             )}
             <span className={`date${overdue ? ' overdue' : ''}`}>{fmtRange(d?.startDate ?? n.startDate, d?.dueDate ?? n.dueDate)}</span>
+            {anchorTag(store, n) && (
+              <span className="anchor-chip mono" title={`跟随「${store.get(n.anchorId!)?.title ?? ''}」`}>
+                {anchorTag(store, n)}
+              </span>
+            )}
             <StatusPill status={status} />
             <span className="prog">
               <ProgressRing progress={progress} status={status} />

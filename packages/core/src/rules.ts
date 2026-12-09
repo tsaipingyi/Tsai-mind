@@ -31,6 +31,8 @@ export function splitPatch(
   for (const [k, v] of Object.entries(patch) as [keyof NodePatch, unknown][]) {
     let guardedField = false;
     if (k === 'status') guardedField = v === 'done' && settings.keyFields.includes('status_done');
+    // pinning a node to another date (or changing its D-n) moves its due date, so it is a due-date edit
+    else if (k === 'anchorId' || k === 'offsetDays') guardedField = settings.keyFields.includes('dueDate');
     else guardedField = (settings.keyFields as readonly string[]).includes(k);
     (guardedField ? guarded : direct)[k] = v as never;
   }

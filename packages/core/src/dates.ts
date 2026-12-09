@@ -35,3 +35,9 @@ export function shortDate(iso: ISODate, year: number): string {
   const [y, m, d] = iso.split('-').map(Number) as [number, number, number];
   return y === year ? `${m}/${d}` : iso;
 }
+
+/** "D-14" / "D-0" / "D+3" for a relative-scheduling offset (days before the anchor). */
+export function offsetLabel(offsetDays: number): string {
+  if (offsetDays === 0) return 'D-0';
+  return offsetDays > 0 ? `D-${offsetDays}` : `D+${-offsetDays}`;
+}

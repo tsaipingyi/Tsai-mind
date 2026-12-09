@@ -284,6 +284,64 @@ describe('undo', () => {
   });
 });
 
+describe('relative scheduling (anchors)', () => {
+  const post = (pid: string, ops: unknown[]) => s.api<OpsRes>('POST', `/api/projects/${pid}/ops`, { token, body: { ops } });
+  const reload = async (pid: string) => (await s.api<{ nodes: TNode[] }>('GET', `/api/projects/${pid}`, { token })).body.nodes;
+
+  it('moving the launch moves pinned tasks in the database, logs it, and undo puts them back', async () => {
+    const { project, nodes } = await createProject();
+    const pid = project.id;
+    const launch = byTitle(nodes, '上线');
+    const fe = byTitle(nodes, '前端页面');
+    const api = byTitle(nodes, '接口联调');
+    const pin = await post(pid, [
+      op(pid, { type: 'update_node', nodeId: fe.id, patch: { anchorId: launch.id } }),
+      op(pid, { type: 'update_node', nodeId: api.id, patch: { anchorId: launch.id, offsetDays: 10 } }),
+    ]);
+    expect(pin.body.results.every((r) => r.ok)).toBe(true);
+    let after = await reload(pid);
+    expect(byTitle(after, '前端页面').offsetDays).toBe(16);
+    expect(byTitle(after, '接口联调').anchorId).toBe(launch.id);
+
+    const yr = launch.dueDate!.slice(0, 4);
+    const move = await post(pid, [op(pid, { type: 'update_node', nodeId: launch.id, patch: { dueDate: `${yr}-10-17` } })]);
+    expect(move.body.results[0]!.ok).toBe(true);
+    after = await reload(pid); // read back from Postgres, not from the response
+    expect(byTitle(after, '前端页面')).toMatchObject({ startDate: `${yr}-09-15`, dueDate: `${yr}-10-01`, offsetDays: 16 });
+    expect(byTitle(after, '接口联调')).toMatchObject({ startDate: `${yr}-09-22`, dueDate: `${yr}-10-07` });
+    expect(byTitle(after, '视觉稿').dueDate).toBe(`${yr}-09-08`); // not pinned
+
+    const act = await s.api<{ kind: string; payload: { shifted?: number } }[]>('GET', `/api/projects/${pid}/activity`, { token });
+    expect(act.body.find((a) => a.payload.shifted)?.payload.shifted).toBe(2);
+
+    const undo = await s.api('POST', `/api/ops/${move.body.results[0]!.serverSeq}/undo`, { token });
+    expect(undo.status).toBe(200);
+    after = await reload(pid);
+    expect(byTitle(after, '前端页面').dueDate).toBe(`${yr}-09-24`);
+    expect(byTitle(after, '接口联调').dueDate).toBe(`${yr}-09-30`);
+  });
+
+  it('refuses loops; Claude pinning a task waits for approval, then applies', async () => {
+    const { project, nodes } = await createProject();
+    const pid = project.id;
+    const launch = byTitle(nodes, '上线');
+    const fe = byTitle(nodes, '前端页面');
+    await post(pid, [op(pid, { type: 'update_node', nodeId: fe.id, patch: { anchorId: launch.id } })]);
+    const loop = await post(pid, [op(pid, { type: 'update_node', nodeId: launch.id, patch: { anchorId: fe.id } })]);
+    expect(loop.body.results[0]).toMatchObject({ ok: false, error: 'cycle' });
+
+    const api = byTitle(nodes, '接口联调');
+    const r = await post(pid, [op(pid, { type: 'update_node', nodeId: api.id, patch: { anchorId: launch.id, offsetDays: 3 } }, 'claude')]);
+    expect(r.body.results[0]!.changeIds).toHaveLength(2);
+    expect(byTitle(await reload(pid), '接口联调').anchorId).toBeNull();
+    for (const id of r.body.results[0]!.changeIds!) {
+      expect((await s.api('POST', `/api/changes/${id}/approve`, { token })).status).toBe(200);
+    }
+    const yr = launch.dueDate!.slice(0, 4);
+    expect(byTitle(await reload(pid), '接口联调')).toMatchObject({ anchorId: launch.id, offsetDays: 3, dueDate: `${yr}-10-07` });
+  });
+});
+
 describe('today & nudge', () => {
   it('lists overdue, due today and nudge-due items across projects', async () => {
     const today = new Date().toISOString().slice(0, 10); // tests run close to UTC; Asia/Taipei date may differ by a day, so use relative dates via API

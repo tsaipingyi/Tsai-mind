@@ -25,6 +25,8 @@ const SNAKE_TO_CAMEL: Record<string, keyof NodePatch> = {
   estimate_hours: 'estimateHours',
   progress_mode: 'progressMode',
   date_mode: 'dateMode',
+  anchor_id: 'anchorId',
+  offset_days: 'offsetDays',
 };
 
 function normalizePatch(patch: Record<string, unknown>): NodePatch {
@@ -340,6 +342,16 @@ export function buildTools(server: DemoServer, observe: ToolObserver): SampleToo
               estimate_hours: { type: ['number', 'null'] },
               priority: { type: 'integer', minimum: 1, maximum: 4 },
               tags: { type: 'array', items: { type: 'string' } },
+              anchor_id: {
+                type: ['string', 'null'],
+                description: "relative scheduling: node whose due date this one follows (e.g. a launch milestone); moving that date moves this node too. null = fixed dates",
+              },
+              offset_days: {
+                type: ['integer', 'null'],
+                minimum: -3660,
+                maximum: 3660,
+                description: "D-n: days before the anchor's due date (negative = after). Setting it moves due_date to anchor − n",
+              },
             },
           },
           reason: { type: 'string' },

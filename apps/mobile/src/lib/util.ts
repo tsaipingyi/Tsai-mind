@@ -28,6 +28,8 @@ export const FIELD_LABEL: Record<string, string> = {
   startDate: '开始日',
   dueDate: '截止日',
   dateMode: '日期模式',
+  anchorId: '跟随节点',
+  offsetDays: '提前天数',
   estimateHours: '预估工时',
   priority: '优先级',
   tags: '标签',

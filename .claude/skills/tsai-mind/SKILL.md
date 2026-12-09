@@ -20,7 +20,7 @@ Use the `Artifact` tool with `read_db` / `write_db` on that `url`. The page subs
 | `meta/account` | `{account:{name,timezone,settings}, tokens, firstRun, updatedAt}` |
 | `chats/<sessionId>` | in-page Claude conversations; leave alone |
 
-`TNode` is `packages/core/src/types.ts`. Dates are `YYYY-MM-DD`. Derived values (rollup, critical path) are never stored. `updatedAt` must be newer than the stored one or the page ignores the write.
+`TNode` is `packages/core/src/types.ts`. Dates are `YYYY-MM-DD`. A node with `anchorId` follows that node's dueDate at D-n (`offsetDays`, shown as `D-14` in the outline): to reschedule a launch, change only the anchor's date and the pinned tasks move with it (the scripts apply this through core). Derived values (rollup, critical path) are never stored. `updatedAt` must be newer than the stored one or the page ignores the write.
 
 ## Workflow (always through the scripts, never hand-edit nodes)
 

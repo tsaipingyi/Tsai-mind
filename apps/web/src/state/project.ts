@@ -141,6 +141,8 @@ export const useProject = create<ProjectState>((set, get) => {
       return false;
     }
     sentOpIds.add(op.opId);
+    // relative scheduling: tasks pinned to this node's date moved along with it
+    if (op.type === 'update_node' && res.changed.length > 1) toast(`已连动 ${res.changed.length - 1} 件任务（⌘Z 可撤销）`, 'ok');
     undoStack.push({ opId: op.opId, serverSeq: null });
     if (undoStack.length > 100) undoStack.shift();
     queue.push(op);
