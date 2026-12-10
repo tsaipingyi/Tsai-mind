@@ -63,6 +63,7 @@ import type {
   TodayItem,
 } from '@tsai-mind/core';
 import type { Account, AccountSettings, Activity, AssistantMessage, AssistantSession, MetricRow, PendingChange, PlanBatch, QuestionEntry, TokenSummary } from '../api/types';
+import { LIBRARY_BODY_MAX } from '../lib/util';
 import { buildSeed, type Seed } from './seed';
 
 // ---------- small helpers ----------
@@ -221,7 +222,6 @@ const GUARDED_FIELD_NAMES = ['dueDate', 'startDate', 'ownerId', 'status', 'ancho
 const DEFAULT_NUDGE_TEMPLATE = '关于「{title}」，原定 {due}，现在进度 {progress}%，方便同步一下进展吗？';
 /** Long values are cut in the activity log: it records that a field changed, not a copy of the text. */
 const ACTIVITY_TEXT_MAX = 160;
-const MAX_LIBRARY_BODY = 150_000;
 const DEMO_PREFIX = '（演示回答）';
 
 export interface MockRequest {
@@ -404,7 +404,8 @@ export class DemoServer {
     return this.library.get(id) ?? null;
   }
   importLibraryDoc(doc: Record<string, unknown>, id: string): void {
-    const e = normalizeLibraryEntry({ ...doc, id }, null);
+    // what is stored is kept as it is, however long (a Claude session may have written it)
+    const e = normalizeLibraryEntry({ ...doc, id }, null, Infinity);
     if (e) this.library.set(e.id, e);
   }
   removeLibraryEntry(id: string): boolean {
@@ -1490,7 +1491,7 @@ function brief(v: unknown): unknown {
 }
 
 /** A library entry with every field present and of the right type, or null when it has no usable type / title. */
-function normalizeLibraryEntry(raw: Record<string, unknown>, old: LibraryEntry | null): LibraryEntry | null {
+function normalizeLibraryEntry(raw: Record<string, unknown>, old: LibraryEntry | null, maxBody = Math.max(LIBRARY_BODY_MAX, old?.body.length ?? 0)): LibraryEntry | null {
   const type = raw.type as LibraryType;
   const title = String(raw.title ?? '').trim();
   const id = String(raw.id ?? '');
@@ -1502,7 +1503,8 @@ function normalizeLibraryEntry(raw: Record<string, unknown>, old: LibraryEntry |
     id,
     type,
     title: clipText(title, 200),
-    body: str(raw.body).slice(0, MAX_LIBRARY_BODY),
+    // an entry that is already longer than the cap may stay as long as it is: saving never cuts text silently
+    body: str(raw.body).slice(0, maxBody),
     date,
     tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 20) : [],
     people: str(raw.people),

@@ -17,8 +17,10 @@ import {
   serializeOutline,
   threadOf,
   trimComments,
+  utf8Bytes,
   waitingFor,
   MAX_COMMENTS,
+  MAX_COMMENTS_BYTES,
   MAX_METRIC_HISTORY,
 } from './index.js';
 import type { InboxContext, NewNodeInput, NodeComment, Op, Project, TNode } from './index.js';
@@ -223,6 +225,27 @@ describe('comments', () => {
     expect(list).toHaveLength(MAX_COMMENTS);
     expect(list[0]!.id).toBe('open');
     expect(() => newComment({ id: 'e', nodeId: 'a', author: 'user', body: '   ' }, T0)).toThrow();
+  });
+  it('keeps the list small enough for one document', () => {
+    const long = '字'.repeat(1900);
+    const list: NodeComment[] = [];
+    for (let i = 0; i < 60; i++) list.push(c(`s${i}`, 'user', { body: long }));
+    list.push(c('open', 'claude', { needsReply: true, body: long }));
+    expect(utf8Bytes(JSON.stringify(list))).toBeGreaterThan(MAX_COMMENTS_BYTES);
+    const out = trimComments(list);
+    expect(utf8Bytes(JSON.stringify(out))).toBeLessThanOrEqual(MAX_COMMENTS_BYTES);
+    // the oldest settled comments went; the newest and the open question stayed
+    expect(out[0]!.id).not.toBe('s0');
+    expect(out.some((x) => x.id === 's59') && out.some((x) => x.id === 'open')).toBe(true);
+    // open questions alone can be too many: then the oldest go
+    const opens = Array.from({ length: 60 }, (_, i) => c(`o${i}`, 'claude', { needsReply: true, body: long }));
+    const kept = trimComments(opens);
+    expect(utf8Bytes(JSON.stringify(kept))).toBeLessThanOrEqual(MAX_COMMENTS_BYTES);
+    expect(kept.length).toBeGreaterThan(20);
+    expect(kept[kept.length - 1]!.id).toBe('o59');
+    // a short list is returned as it is
+    const short = [c('a1', 'user')];
+    expect(trimComments(short)).toBe(short);
   });
 });
 

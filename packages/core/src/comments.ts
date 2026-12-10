@@ -1,8 +1,13 @@
 import type { CommentAuthor, ISOTime, NodeComment } from './types.js';
+import { utf8Bytes } from './bytes.js';
 
-/** Comments live inside the project document, so both their number and their size are capped. */
+/**
+ * A project's comments are stored as one document (`comments/<projectId>` in the cloud edition), so
+ * their number, the length of each, and the size of the whole list are capped.
+ */
 export const MAX_COMMENTS = 200;
 export const MAX_COMMENT_CHARS = 2000;
+export const MAX_COMMENTS_BYTES = 180 * 1024;
 
 export interface CommentInput {
   id: string;
@@ -50,17 +55,37 @@ export function waitingFor(list: NodeComment[], who: 'owner' | 'claude'): NodeCo
   return list.filter((c) => isOpen(c) && (who === 'owner' ? c.author !== 'user' : c.author === 'user'));
 }
 
-/** Drop the oldest settled comments once the list is over the cap; open questions always stay. */
-export function trimComments(list: NodeComment[]): NodeComment[] {
-  if (list.length <= MAX_COMMENTS) return list;
-  let over = list.length - MAX_COMMENTS;
-  const out: NodeComment[] = [];
-  for (const c of list) {
-    if (over > 0 && !isOpen(c)) {
-      over--;
-      continue;
+const bytesOf = (list: NodeComment[]): number => utf8Bytes(JSON.stringify(list));
+
+/**
+ * Drop the oldest settled comments once the list is over the count cap or the byte budget. Open
+ * questions stay, unless they alone are more than one document can hold (then the oldest go).
+ */
+export function trimComments(list: NodeComment[], maxBytes = MAX_COMMENTS_BYTES): NodeComment[] {
+  let out = list;
+  if (out.length > MAX_COMMENTS) {
+    let over = out.length - MAX_COMMENTS;
+    out = out.filter((c) => {
+      if (over > 0 && !isOpen(c)) {
+        over--;
+        return false;
+      }
+      return true;
+    });
+  }
+  let size = bytesOf(out);
+  if (size <= maxBytes) return out;
+  for (const settledOnly of [true, false]) {
+    const next: NodeComment[] = [];
+    for (const c of out) {
+      if (size > maxBytes && (!settledOnly || !isOpen(c))) {
+        size -= bytesOf([c]) - 1;
+        continue;
+      }
+      next.push(c);
     }
-    out.push(c);
+    out = next;
+    if (size <= maxBytes) break;
   }
   return out;
 }

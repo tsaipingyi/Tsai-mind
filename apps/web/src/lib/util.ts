@@ -206,3 +206,6 @@ export function daysAgo(iso: string | null | undefined): number | null {
   if (Number.isNaN(d.getTime())) return null;
   return Math.max(0, daysBetween(toISODate(d), today()));
 }
+
+/** Longest body of a library entry (characters). One entry is one stored document: 60,000 CJK characters stay well under its size cap. */
+export const LIBRARY_BODY_MAX = 60_000;

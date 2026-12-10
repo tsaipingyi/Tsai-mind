@@ -37,4 +37,9 @@ const doc = {
   createdAt: now,
   updatedAt: now,
 };
+// one entry is one stored document: keep it well under the size cap (the page allows 60,000 characters)
+if (doc.body.length > 60_000) {
+  console.error(`the body is ${doc.body.length} characters: split it into several entries of at most 60,000`);
+  process.exit(1);
+}
 process.stdout.write(JSON.stringify({ id, doc }, null, 1));

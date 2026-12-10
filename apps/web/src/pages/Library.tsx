@@ -4,7 +4,7 @@ import type { LibraryEntry, LibraryType } from '@tsai-mind/core';
 import { api, errorMessage } from '../api/client';
 import type { MetricRow } from '../api/types';
 import { toast } from '../state/toast';
-import { fmtDate, metricLabel, relTime, today } from '../lib/util';
+import { LIBRARY_BODY_MAX, fmtDate, metricLabel, relTime, today } from '../lib/util';
 import { useIsPhone } from '../lib/useIsPhone';
 import { LIBRARY_CHANGED_EVENT, PROJECT_CHANGED_EVENT } from '../lib/cloud';
 import { BackChevron, LargeTitle } from '../components/phone';
@@ -343,12 +343,14 @@ function EntryEditor({ entry, onSaved, onDeleted, phone }: { entry: LibraryEntry
         onBlur={() => void save(latest.current, true)}
         placeholder={entry.type === 'minutes' ? '结论、分歧、待办…（待办可以让 Claude 建成任务）' : '结论、规则、做法…只记已经确定的'}
         aria-label="正文"
+        maxLength={Math.max(LIBRARY_BODY_MAX, entry.body.length)}
         data-testid="lib-body"
       />
       <div className="lib-foot">
         <span className="note">
           {saving ? '保存中…' : dirty ? '有未保存的修改' : `更新于 ${relTime(entry.updatedAt)}`}
           {entry.source === 'claude' ? ' · 经 Claude' : ''}
+          {draft.body.length >= LIBRARY_BODY_MAX * 0.9 ? ` · 正文快到上限了（${Math.round(LIBRARY_BODY_MAX / 10000)} 万字），再长请拆成几条` : ''}
         </span>
         <span className="spacer" />
         {confirm ? (

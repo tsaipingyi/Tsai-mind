@@ -13,6 +13,7 @@ import { computeRollup, type Derived } from './rollup.js';
 import { serializeOutline } from './outline.js';
 import { waitingFor } from './comments.js';
 import { addDays } from './dates.js';
+import { utf8Bytes } from './bytes.js';
 
 export const DIGEST_VERSION = 1;
 
@@ -149,20 +150,7 @@ export function digestHash(s: string): string {
 
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
-/** Byte length of a string once encoded as UTF-8 (what the document store counts). */
-export function utf8Bytes(s: string): number {
-  let n = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c < 0x80) n += 1;
-    else if (c < 0x800) n += 2;
-    else if (c >= 0xd800 && c <= 0xdbff) {
-      n += 4;
-      i++;
-    } else n += 3;
-  }
-  return n;
-}
+export { utf8Bytes };
 
 function hasSheet(n: TNode): boolean {
   return !!(n.description?.trim() || n.doneCriteria?.trim() || n.currentState?.trim() || n.links?.length || n.metrics?.length);

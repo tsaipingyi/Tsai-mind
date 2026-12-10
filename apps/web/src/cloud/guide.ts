@@ -46,7 +46,7 @@ ops 每条一个对象：
 
     { "id": "<同一个 id>", "type": "knowledge" 或 "minutes", "title": "…", "body": "正文（Markdown）", "date": "YYYY-MM-DD 或 null", "tags": ["…"], "people": "参会人（纪要用）", "nodeId": "关联的节点 id 或 null", "projectId": "关联的项目 id 或 null", "source": "claude", "createdAt": "<ISO 时间>", "updatedAt": "<ISO 时间>" }
 
-知识库只放已经确定的结论和做法；还在讨论的东西写成评论。纪要里的待办，另用 inbox 的 create_node 建成任务。
+一条的正文最多约 6 万字，再长就拆成几条。知识库只放已经确定的结论和做法；还在讨论的东西写成评论。纪要里的待办，另用 inbox 的 create_node 建成任务。
 
 ## 不要做的事
 
