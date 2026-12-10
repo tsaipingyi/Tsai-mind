@@ -11,7 +11,9 @@ import { offsetLabel, shortDate } from './dates.js';
  *
  * Tokens after the title, in any order: [id], @owner, a date or date range
  * (M/D, YYYY-MM-DD, "a–b"), a status word, NN%, and "← dep1, dep2" which
- * must be last. A leading ◆ marks a milestone, a leading § marks a note.
+ * must be last. A leading ◆ marks a milestone, a leading § marks a note. Before those, a leading
+ * "★ " marks 现在该做 (focus) and "∞ " a 常驻目标 (standing goal); a line without them leaves the
+ * flags as they are (they are cleared with update_node, not through an outline).
  */
 export interface OutlineLine {
   depth: number;
@@ -24,6 +26,9 @@ export interface OutlineLine {
   hasDates: boolean;
   status: NodeStatus | null;
   progress: number | null;
+  /** the line carried a leading ★ / ∞ */
+  focus: boolean;
+  standing: boolean;
   deps: string[];
   lineNo: number;
   children: OutlineLine[];
@@ -111,6 +116,16 @@ export function parseOutline(text: string, opts: ParseOptions): ParseResult {
       body = body.slice(0, arrow).trim();
     }
 
+    let focus = false;
+    let standing = false;
+    for (;;) {
+      const flag = /^([★∞])\s+/.exec(body);
+      if (!flag) break;
+      if (flag[1] === '★') focus = true;
+      else standing = true;
+      body = body.slice(flag[0].length);
+    }
+
     let kind: NodeKind | null = null;
     if (body.startsWith('◆')) {
       kind = 'milestone';
@@ -131,6 +146,8 @@ export function parseOutline(text: string, opts: ParseOptions): ParseResult {
       hasDates: false,
       status: null,
       progress: null,
+      focus,
+      standing,
       deps,
       lineNo,
       children: [],
@@ -230,6 +247,8 @@ export function serializeOutline(store: TreeStore, rootId: string | null, opts: 
     let title = n.title;
     if (n.kind === 'milestone') title = `◆ ${title}`;
     if (n.kind === 'note') title = `§ ${title}`;
+    if (n.standing) title = `∞ ${title}`;
+    if (n.focus) title = `★ ${title}`;
     parts.push(title);
     if (opts.ids !== false) parts.push(`[${n.id}]`);
     if (n.ownerId) parts.push(`@${names.get(n.ownerId) ?? '?'}`);
@@ -359,6 +378,8 @@ export function planOps(store: TreeStore, parsed: ParseResult, opts: PlanOptions
         }
         if (line.status && line.status !== existing.status) patch.status = line.status;
         if (line.progress !== null && line.progress !== existing.progress && line.status !== 'done') patch.progress = line.progress;
+        if (line.focus && !existing.focus) patch.focus = true;
+        if (line.standing && !existing.standing) patch.standing = true;
         if (Object.keys(patch).length) {
           ops.push({ ...mk(), type: 'update_node', nodeId, patch, baseVersion: existing.version });
           summary.update++;
@@ -383,6 +404,8 @@ export function planOps(store: TreeStore, parsed: ParseResult, opts: PlanOptions
         dueDate: line.dueDate,
         status: line.status ?? 'todo',
         progress: line.progress ?? 0,
+        ...(line.focus ? { focus: true } : {}),
+        ...(line.standing ? { standing: true } : {}),
       };
       ops.push({ ...mk(), type: 'create_node', node });
       summary.create++;

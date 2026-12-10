@@ -3,7 +3,7 @@ import { isOverdue } from '@tsai-mind/core';
 import { nodeMatches, useProject } from '../state/project';
 import { computeLayout, connectorPath, H_GAP, NODE_W, V_GAP, type LayoutNode, type Side } from './layout';
 import { Avatar, ProgressRing } from '../components/ui';
-import { anchorTag, fmtRange, today } from '../lib/util';
+import { anchorTag, fmtRange, nodeMarks, today } from '../lib/util';
 import { TitleInput } from './TitleInput';
 
 interface View {
@@ -434,6 +434,7 @@ export function MindMap({ onOpen, readOnly = false }: { onOpen?: (id: string) =>
                   />
                 ) : (
                   <>
+                    {nodeMarks(n, status === 'done') ? <span className="marks">{nodeMarks(n, status === 'done')}</span> : null}
                     {n.kind === 'milestone' ? '◆ ' : ''}
                     {n.title || <span className="faint">（无标题）</span>}
                   </>
@@ -447,10 +448,14 @@ export function MindMap({ onOpen, readOnly = false }: { onOpen?: (id: string) =>
                     {anchorTag(store, n)}
                   </span>
                 )}
-                <span className="p">
-                  <ProgressRing progress={progress} status={status} />
-                  {progress}%
-                </span>
+                {n.standing ? (
+                  <span className="p">常驻</span>
+                ) : (
+                  <span className="p">
+                    <ProgressRing progress={progress} status={status} />
+                    {progress}%
+                  </span>
+                )}
               </div>
               {pendingNodeIds.has(id) && <span className="dot-pending pend" title="有待确认的变更" />}
               {ln.childCount > 0 && (

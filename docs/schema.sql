@@ -64,6 +64,13 @@ create table node (
   side            text check (side in ('left', 'right')), -- mind-map side of a top-level branch; null = automatic
   anchor_id       uuid,                                  -- relative scheduling: follows this node's due date (no FK: survives soft delete)
   offset_days     integer check (offset_days between -3660 and 3660), -- D-n: days before the anchor's due date
+  done_criteria   text not null default '',             -- 完成标准
+  current_state   text not null default '',             -- 现状
+  current_state_at timestamptz,                         -- when current_state was last written
+  focus           boolean not null default false,       -- 现在该做
+  standing        boolean not null default false,       -- 常驻目标: never completes, not rolled up into its parent
+  links           jsonb not null default '[]',          -- 成果物: [{title, href}]
+  metrics         jsonb not null default '[]',          -- 指标: [{id, name, unit, target, value, updatedAt, history}]
   version         int not null default 1,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),

@@ -10,6 +10,23 @@ export type ISODate = string;
 /** ISO timestamp string. */
 export type ISOTime = string;
 
+/** A deliverable, or the place where the work lives: an https URL or a local folder / file path. */
+export interface NodeLink {
+  title: string;
+  href: string;
+}
+
+/** One KPI tracked on a node. `history` keeps one point per day, oldest first. */
+export interface Metric {
+  id: string;
+  name: string;
+  unit: string | null;
+  target: number | null;
+  value: number | null;
+  updatedAt: ISOTime | null;
+  history: { date: ISODate; value: number }[];
+}
+
 export interface TNode {
   id: string;
   projectId: string;
@@ -40,6 +57,20 @@ export interface TNode {
   anchorId?: string | null;
   /** Days BEFORE the anchor's dueDate (D-n): dueDate = anchor.dueDate − offsetDays. Negative = after. null when unanchored. */
   offsetDays?: number | null;
+  /** 完成标准: what must be true before this node counts as done. Plain text, one criterion per line. */
+  doneCriteria?: string;
+  /** 现状: where things stand right now. Rewritten as it changes (the activity log keeps the trail). */
+  currentState?: string;
+  /** When currentState was last written; stamped by TreeStore.apply. */
+  currentStateAt?: ISOTime | null;
+  /** 现在该做: flagged (by the owner, Claude or an automation) as the thing to act on now. */
+  focus?: boolean;
+  /** 常驻目标: an ongoing responsibility that never completes; not rolled up into its parent. */
+  standing?: boolean;
+  /** 成果物: deliverables and where the work lives. */
+  links?: NodeLink[];
+  /** 指标 (KPI) tracked on this node. */
+  metrics?: Metric[];
   version: number;
   createdAt: ISOTime;
   updatedAt: ISOTime;
@@ -56,6 +87,8 @@ export interface Contact {
   email: string | null;
   phone: string | null;
   notes: string | null;
+  /** free label used to group people: 客户 / 代理商 / 同事 / 供应商 … */
+  group?: string | null;
   archivedAt: ISOTime | null;
 }
 
@@ -112,6 +145,13 @@ export type NodePatch = Partial<
     | 'side'
     | 'anchorId'
     | 'offsetDays'
+    | 'doneCriteria'
+    | 'currentState'
+    | 'currentStateAt'
+    | 'focus'
+    | 'standing'
+    | 'links'
+    | 'metrics'
   >
 >;
 
@@ -133,6 +173,13 @@ export const PATCHABLE_FIELDS: readonly (keyof NodePatch)[] = [
   'side',
   'anchorId',
   'offsetDays',
+  'doneCriteria',
+  'currentState',
+  'currentStateAt',
+  'focus',
+  'standing',
+  'links',
+  'metrics',
 ];
 
 /** Input for creating a node. Missing fields get defaults. */
@@ -157,6 +204,12 @@ export interface NewNodeInput {
   side?: NodeSide | null;
   anchorId?: string | null;
   offsetDays?: number | null;
+  doneCriteria?: string;
+  currentState?: string;
+  focus?: boolean;
+  standing?: boolean;
+  links?: NodeLink[];
+  metrics?: Metric[];
 }
 
 interface OpBase {
@@ -182,4 +235,45 @@ export type OpType = Op['type'];
 export interface ServerOp {
   serverSeq: number;
   op: Op;
+}
+
+// ---- comments: the two-way inbox between the owner and Claude ----
+
+export type CommentAuthor = 'user' | 'claude' | 'system';
+
+export interface NodeComment {
+  id: string;
+  nodeId: string;
+  author: CommentAuthor;
+  body: string;
+  /** The author is waiting for the other side to answer; open until resolvedAt is set. */
+  needsReply: boolean;
+  /** The comment this one answers. */
+  replyTo: string | null;
+  resolvedAt: ISOTime | null;
+  createdAt: ISOTime;
+}
+
+// ---- library: confirmed knowledge and meeting minutes (one document per entry) ----
+
+export type LibraryType = 'knowledge' | 'minutes';
+export const LIBRARY_TYPES: readonly LibraryType[] = ['knowledge', 'minutes'];
+
+export interface LibraryEntry {
+  id: string;
+  type: LibraryType;
+  title: string;
+  /** Markdown / plain text. */
+  body: string;
+  /** minutes: the meeting day; knowledge: the day it was confirmed (optional). */
+  date: ISODate | null;
+  tags: string[];
+  /** minutes: who attended, free text. */
+  people: string;
+  /** The goal this entry belongs to, when it belongs to one. */
+  nodeId: string | null;
+  projectId: string | null;
+  source: 'user' | 'claude';
+  createdAt: ISOTime;
+  updatedAt: ISOTime;
 }

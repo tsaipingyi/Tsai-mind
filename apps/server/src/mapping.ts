@@ -1,4 +1,4 @@
-import type { Change, Contact, Project, TNode } from '@tsai-mind/core';
+import type { Change, Contact, Metric, NodeLink, Project, TNode } from '@tsai-mind/core';
 
 type Row = Record<string, unknown>;
 
@@ -7,7 +7,23 @@ function iso(v: unknown): string | null {
   return v instanceof Date ? v.toISOString() : String(v);
 }
 
+/** jsonb comes back parsed; a driver without a jsonb parser hands over the text. */
+function jsonArray<T>(v: unknown): T[] {
+  if (Array.isArray(v)) return v as T[];
+  if (typeof v === 'string' && v) {
+    try {
+      const parsed = JSON.parse(v) as unknown;
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 export function rowToNode(r: Row): TNode {
+  const links = jsonArray<NodeLink>(r.links);
+  const metrics = jsonArray<Metric>(r.metrics);
   return {
     id: r.id as string,
     projectId: r.project_id as string,
@@ -30,6 +46,13 @@ export function rowToNode(r: Row): TNode {
     side: (r.side as TNode['side']) ?? null,
     anchorId: (r.anchor_id as string | null) ?? null,
     offsetDays: r.offset_days == null ? null : Number(r.offset_days),
+    // goal-sheet fields are optional on a node: present only when they hold something
+    ...(r.done_criteria ? { doneCriteria: String(r.done_criteria) } : {}),
+    ...(r.current_state ? { currentState: String(r.current_state), currentStateAt: iso(r.current_state_at) } : {}),
+    ...(r.focus === true ? { focus: true } : {}),
+    ...(r.standing === true ? { standing: true } : {}),
+    ...(links.length ? { links } : {}),
+    ...(metrics.length ? { metrics } : {}),
     version: Number(r.version),
     createdAt: iso(r.created_at)!,
     updatedAt: iso(r.updated_at)!,
@@ -60,6 +83,14 @@ export function nodeToRow(n: TNode): Row {
     side: n.side ?? null,
     anchor_id: n.anchorId ?? null,
     offset_days: n.offsetDays ?? null,
+    done_criteria: n.doneCriteria ?? '',
+    current_state: n.currentState ?? '',
+    current_state_at: n.currentState ? (n.currentStateAt ?? null) : null,
+    focus: n.focus === true,
+    standing: n.standing === true,
+    // jsonb columns take their value as JSON text
+    links: JSON.stringify(n.links ?? []),
+    metrics: JSON.stringify(n.metrics ?? []),
     version: n.version,
     created_at: n.createdAt,
     updated_at: n.updatedAt,
@@ -70,7 +101,8 @@ export function nodeToRow(n: TNode): Row {
 export const NODE_COLUMNS = [
   'id', 'project_id', 'parent_id', 'rank', 'title', 'description', 'kind', 'owner_id', 'status', 'progress',
   'progress_mode', 'start_date', 'due_date', 'date_mode', 'estimate_hours', 'priority', 'tags', 'last_nudged_at', 'side',
-  'anchor_id', 'offset_days', 'version', 'created_at', 'updated_at', 'deleted_at',
+  'anchor_id', 'offset_days', 'done_criteria', 'current_state', 'current_state_at', 'focus', 'standing', 'links', 'metrics',
+  'version', 'created_at', 'updated_at', 'deleted_at',
 ] as const;
 
 export function rowToContact(r: Row): Contact & { avatarUrl: string | null; createdAt: string } {

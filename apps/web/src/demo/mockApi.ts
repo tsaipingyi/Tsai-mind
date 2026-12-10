@@ -10,25 +10,59 @@
  */
 import {
   DEFAULT_KEY_FIELDS,
+  LIBRARY_TYPES,
+  MAX_INBOX_OPS,
   TreeStore,
+  addComment,
   addDays,
+  buildNowDigest,
+  buildProjectDigest,
   computeCriticalPath,
   computeRollup,
   computeToday,
   dependencyWouldCycle,
   findDependencySlips,
   firstRank,
+  inboxStatus,
   isOverdue,
+  newComment,
   opNeedsConfirmation,
   parseOutline,
+  planInboxOp,
   planOps,
+  removeComment,
+  resolveComment,
   serializeOutline,
   shortDate,
   splitPatch,
   toISODate,
+  waitingFor,
 } from '@tsai-mind/core';
-import type { Actor, Change, ConfirmationSettings, Contact, Dependency, Derived, NodePatch, Op, PlanMode, Project, TNode, TodayItem } from '@tsai-mind/core';
-import type { Account, AccountSettings, Activity, AssistantMessage, AssistantSession, PendingChange, PlanBatch, TokenSummary } from '../api/types';
+import type {
+  Actor,
+  Change,
+  CommentAuthor,
+  ConfirmationSettings,
+  Contact,
+  Dependency,
+  Derived,
+  DigestSource,
+  InboxContext,
+  InboxRequest,
+  InboxResult,
+  LibraryEntry,
+  LibraryType,
+  NodeComment,
+  NodePatch,
+  NowDigest,
+  Op,
+  PlanMode,
+  Project,
+  ProjectDigest,
+  TNode,
+  TodayItem,
+} from '@tsai-mind/core';
+import type { Account, AccountSettings, Activity, AssistantMessage, AssistantSession, MetricRow, PendingChange, PlanBatch, QuestionEntry, TokenSummary } from '../api/types';
 import { buildSeed, type Seed } from './seed';
 
 // ---------- small helpers ----------
@@ -93,10 +127,12 @@ export interface ProjectState {
   log: LogEntry[];
   serverSeq: number;
   activity: Activity[];
+  /** comments on this project's nodes, oldest first */
+  comments: NodeComment[];
 }
 
 /** Which persisted document a mutation touched (cloud mode listens to this). */
-export type DirtyKind = 'account' | 'contacts' | 'project' | 'project-delete' | 'chat' | 'chat-delete';
+export type DirtyKind = 'account' | 'contacts' | 'project' | 'project-delete' | 'comments' | 'comments-delete' | 'chat' | 'chat-delete' | 'library' | 'library-delete';
 
 /** Serialized shape of one `projects/<id>` document (cloud mode). */
 export interface ProjectDoc {
@@ -110,6 +146,27 @@ export interface ProjectDoc {
   serverSeq: number;
   updatedAt: string;
 }
+
+/**
+ * One `comments/<projectId>` document. Comments are kept out of the project document on purpose: a page
+ * still running an older build writes project documents whole and would drop a field it does not know.
+ */
+export interface CommentsDoc {
+  projectId: string;
+  comments: NodeComment[];
+  updatedAt: string;
+}
+
+/** How much history a project document keeps; persistence steps down when a document gets too big. */
+export const HISTORY_LEVELS = [
+  { activity: 200, ops: 100, deleted: true },
+  { activity: 80, ops: 40, deleted: true },
+  { activity: 30, ops: 10, deleted: false },
+  { activity: 0, ops: 0, deleted: false },
+] as const;
+
+/** One `library/<id>` document: the entry itself (flat, so Claude can query by field). */
+export type LibraryDoc = LibraryEntry;
 
 export interface ChatDoc {
   session: AssistantSession;
@@ -162,6 +219,9 @@ interface SlipInfo {
 
 const GUARDED_FIELD_NAMES = ['dueDate', 'startDate', 'ownerId', 'status', 'anchorId', 'offsetDays'] as const;
 const DEFAULT_NUDGE_TEMPLATE = '关于「{title}」，原定 {due}，现在进度 {progress}%，方便同步一下进展吗？';
+/** Long values are cut in the activity log: it records that a field changed, not a copy of the text. */
+const ACTIVITY_TEXT_MAX = 160;
+const MAX_LIBRARY_BODY = 150_000;
 const DEMO_PREFIX = '（演示回答）';
 
 export interface MockRequest {
@@ -192,6 +252,9 @@ export class DemoServer {
   private batches: PlanBatch[];
   private sessions: AssistantSession[];
   private messages: Map<string, AssistantMessage[]>;
+  private library = new Map<string, LibraryEntry>();
+  /** comment documents that arrived before their project did */
+  private strayComments = new Map<string, NodeComment[]>();
   private actId = 1000;
   private routes: Route[] = [];
   /** Cloud mode: called after every mutation with the document it touched. */
@@ -205,8 +268,9 @@ export class DemoServer {
     this.tokens = seed.tokens;
     this.contacts = seed.contacts;
     for (const p of seed.projects) {
-      this.projects.set(p.project.id, { project: p.project, store: new TreeStore(p.nodes), deps: [...p.deps], log: [], serverSeq: 40, activity: [...p.activity] });
+      this.projects.set(p.project.id, { project: p.project, store: new TreeStore(p.nodes), deps: [...p.deps], log: [], serverSeq: 40, activity: [...p.activity], comments: [...(p.comments ?? [])] });
     }
+    for (const e of seed.library ?? []) this.library.set(e.id, e);
     this.changes = seed.changes;
     this.batches = seed.batches;
     this.sessions = seed.sessions;
@@ -248,22 +312,36 @@ export class DemoServer {
     if (Array.isArray(doc.contacts)) this.contacts = doc.contacts as Contact[];
   }
 
-  exportProjectDoc(id: string): ProjectDoc | null {
+  /** `level` indexes HISTORY_LEVELS: 0 keeps the usual history, higher levels keep less (for a document near the size cap). */
+  exportProjectDoc(id: string, level = 0): ProjectDoc | null {
     const ps = this.projects.get(id);
     if (!ps) return null;
+    const keep = HISTORY_LEVELS[Math.min(Math.max(level, 0), HISTORY_LEVELS.length - 1)]!;
     const cutoff = `${addDays(todayIso(), -KEEP_DELETED_DAYS)}T00:00:00.000Z`;
-    const nodes = [...ps.store.nodes.values()].filter((n) => !n.deletedAt || n.deletedAt > cutoff);
+    const nodes = [...ps.store.nodes.values()].filter((n) => !n.deletedAt || (keep.deleted && n.deletedAt > cutoff));
     return {
       project: ps.project,
       nodes,
       dependencies: ps.deps,
-      changes: this.changes.filter((c) => ps.store.get(c.nodeId)),
-      batches: this.batches.filter((b) => b.projectId === id),
-      activity: ps.activity.slice(-KEEP_ACTIVITY),
-      opLog: ps.log.slice(-KEEP_OPS),
+      changes: this.changes.filter((c) => ps.store.get(c.nodeId) && (keep.deleted || c.status === 'pending')),
+      batches: this.batches.filter((b) => b.projectId === id && (keep.deleted || b.status === 'draft')),
+      activity: keep.activity ? ps.activity.slice(-keep.activity) : [],
+      opLog: keep.ops ? ps.log.slice(-keep.ops) : [],
       serverSeq: ps.serverSeq,
       updatedAt: nowIso(),
     };
+  }
+  exportCommentsDoc(projectId: string): CommentsDoc | null {
+    const ps = this.projects.get(projectId);
+    if (!ps) return null;
+    return { projectId, comments: ps.comments, updatedAt: nowIso() };
+  }
+  /** Replace a project's comments with a stored `comments/<projectId>` document (`null` = none). */
+  importCommentsDoc(doc: Partial<CommentsDoc> | null, projectId: string): void {
+    const list = (Array.isArray(doc?.comments) ? doc!.comments : []).filter((c) => c && typeof c === 'object' && typeof c.id === 'string' && typeof c.nodeId === 'string' && typeof c.body === 'string');
+    const ps = this.projects.get(projectId);
+    if (ps) ps.comments = list;
+    else this.strayComments.set(projectId, list);
   }
   importProjectDoc(doc: ProjectDoc): void {
     const id = doc.project?.id;
@@ -276,7 +354,10 @@ export class DemoServer {
       log: Array.isArray(doc.opLog) ? doc.opLog : [],
       serverSeq: typeof doc.serverSeq === 'number' ? doc.serverSeq : 0,
       activity: Array.isArray(doc.activity) ? doc.activity : [],
+      // comments live in their own document: a new copy of the project never replaces them
+      comments: old?.comments ?? this.strayComments.get(id) ?? [],
     };
+    this.strayComments.delete(id);
     // swap the rows that belong to this project in the global change / batch lists
     const ownsNode = (nodeId: string) => (old ? !!old.store.get(nodeId) : false) || !!ps.store.get(nodeId);
     this.changes = [...this.changes.filter((c) => !ownsNode(c.nodeId)), ...(Array.isArray(doc.changes) ? doc.changes : [])];
@@ -312,6 +393,36 @@ export class DemoServer {
     this.sessions.splice(i, 1);
     this.messages.delete(sessionId);
     return true;
+  }
+
+  // ----- library documents (cloud mode) -----
+
+  libraryIds(): string[] {
+    return [...this.library.keys()];
+  }
+  exportLibraryDoc(id: string): LibraryDoc | null {
+    return this.library.get(id) ?? null;
+  }
+  importLibraryDoc(doc: Record<string, unknown>, id: string): void {
+    const e = normalizeLibraryEntry({ ...doc, id }, null);
+    if (e) this.library.set(e.id, e);
+  }
+  removeLibraryEntry(id: string): boolean {
+    return this.library.delete(id);
+  }
+
+  // ----- digests: what a Claude session reads instead of the full documents -----
+
+  private digestSource(ps: ProjectState): DigestSource {
+    return { project: ps.project, store: ps.store, deps: ps.deps, changes: this.changes.filter((c) => ps.store.get(c.nodeId)), comments: ps.comments };
+  }
+  exportProjectDigest(id: string): ProjectDigest | null {
+    const ps = this.projects.get(id);
+    if (!ps) return null;
+    return buildProjectDigest(this.digestSource(ps), { contacts: this.contacts, year: year(), now: nowIso() });
+  }
+  exportNowDigest(): NowDigest {
+    return buildNowDigest([...this.projects.values()].map((ps) => this.digestSource(ps)), { contacts: this.contacts, today: todayIso(), now: nowIso(), library: [...this.library.values()] });
   }
 
   /** Account name / settings as the assistant instructions need them. */
@@ -401,6 +512,7 @@ export class DemoServer {
     this.on('DELETE', '/api/projects/:id', (p) => {
       if (!this.removeProject(p.id!)) throw notFound('project');
       this.dirty('project-delete', p.id!);
+      this.dirty('comments-delete', p.id!);
       return json({ ok: true });
     });
     this.on('GET', '/api/projects/:id/outline', (p) => text(this.outline(this.proj(p.id!))));
@@ -473,7 +585,7 @@ export class DemoServer {
       const b = (body ?? {}) as Partial<Contact>;
       const name = String(b.name ?? '').trim();
       if (!name) throw badRequest('name is required');
-      return json(this.createContact({ name, company: b.company, email: b.email, phone: b.phone, notes: b.notes }), 201);
+      return json(this.createContact({ name, company: b.company, email: b.email, phone: b.phone, notes: b.notes, group: b.group }), 201);
     });
     this.on('PATCH', '/api/contacts/:id', (p, _q, body) => {
       const c = this.contacts.find((x) => x.id === p.id);
@@ -483,7 +595,7 @@ export class DemoServer {
         if (!String(b.name).trim()) throw badRequest('name must not be empty');
         c.name = String(b.name).trim();
       }
-      for (const k of ['company', 'email', 'phone', 'notes', 'archivedAt'] as const) if (b[k] !== undefined) (c as unknown as Record<string, unknown>)[k] = b[k];
+      for (const k of ['company', 'email', 'phone', 'notes', 'group', 'archivedAt'] as const) if (b[k] !== undefined) (c as unknown as Record<string, unknown>)[k] = b[k];
       this.dirty('contacts', 'contacts');
       return json(c);
     });
@@ -498,6 +610,34 @@ export class DemoServer {
       if (!this.contacts.some((x) => x.id === p.id)) throw notFound('contact');
       return json(this.nodeRefs((n) => n.ownerId === p.id));
     });
+
+    // comments
+    this.on('POST', '/api/nodes/:id/comments', (p, _q, body) => {
+      const b = (body ?? {}) as { body?: string; needsReply?: boolean; replyTo?: string | null };
+      return json(this.comment(p.id!, { body: String(b.body ?? ''), needsReply: b.needsReply === true, replyTo: b.replyTo ?? null }, 'user'), 201);
+    });
+    this.on('POST', '/api/comments/:id/resolve', (p) => json(this.resolveCommentById(p.id!, 'user')));
+    this.on('DELETE', '/api/comments/:id', (p) => {
+      const hit = this.findComment(p.id!);
+      if (!hit) throw notFound('comment');
+      hit.ps.comments = removeComment(hit.ps.comments, p.id!);
+      this.dirty('comments', hit.ps.project.id);
+      return json({ ok: true });
+    });
+
+    // library (knowledge / minutes) and metrics
+    this.on('GET', '/api/library', (_p, q) => json(this.listLibrary({ type: (q.get('type') as LibraryType | null) ?? undefined, q: q.get('q') ?? undefined, nodeId: q.get('nodeId') ?? undefined })));
+    this.on('POST', '/api/library', (_p, _q, body) => json(this.saveLibraryEntry((body ?? {}) as Partial<LibraryEntry>, 'user'), 201));
+    this.on('PATCH', '/api/library/:id', (p, _q, body) => {
+      if (!this.library.has(p.id!)) throw notFound('library entry');
+      return json(this.saveLibraryEntry({ ...((body ?? {}) as Partial<LibraryEntry>), id: p.id! }, 'user'));
+    });
+    this.on('DELETE', '/api/library/:id', (p) => {
+      if (!this.library.delete(p.id!)) throw notFound('library entry');
+      this.dirty('library-delete', p.id!);
+      return json({ ok: true });
+    });
+    this.on('GET', '/api/metrics', () => json(this.metricRows()));
 
     // plan batches
     this.on('GET', '/api/plan-batches/:id', (p) => json(this.batch(p.id!)));
@@ -779,10 +919,10 @@ export class DemoServer {
     return { change: this.withCtx(c) };
   }
 
-  createContact(input: { name: string; company?: string | null; email?: string | null; phone?: string | null; notes?: string | null }): Contact {
+  createContact(input: { name: string; company?: string | null; email?: string | null; phone?: string | null; notes?: string | null; group?: string | null }): Contact {
     const name = String(input.name ?? '').trim();
     if (!name) throw badRequest('name is required');
-    const c: Contact = { id: newId(), name, company: input.company ?? null, email: input.email ?? null, phone: input.phone ?? null, notes: input.notes ?? null, archivedAt: null };
+    const c: Contact = { id: newId(), name, company: input.company ?? null, email: input.email ?? null, phone: input.phone ?? null, notes: input.notes ?? null, ...(input.group ? { group: input.group } : {}), archivedAt: null };
     this.contacts.push(c);
     this.dirty('contacts', 'contacts');
     return c;
@@ -824,14 +964,16 @@ export class DemoServer {
       criticalPath: computeCriticalPath(ps.store, derived),
       slips: this.slipsOf(ps, derived),
       serverSeq: ps.serverSeq,
+      comments: ps.comments.filter((c) => ps.store.live(c.nodeId)),
     };
   }
 
-  createProject(input: { name?: string; outline?: string }) {
+  createProject(input: { name?: string; outline?: string }, fixed: { id?: string; rootId?: string; actor?: Actor } = {}) {
     const name = String(input.name ?? '').trim();
     if (!name) throw badRequest('name is required');
-    const id = newId();
-    const rootId = newId();
+    const id = fixed.id ?? newId();
+    const rootId = fixed.rootId ?? newId();
+    if (this.projects.has(id)) return { project: this.projects.get(id)!.project, nodes: this.projects.get(id)!.store.all(), warnings: [], results: [] };
     const now = nowIso();
     const root: TNode = {
       id: rootId,
@@ -857,9 +999,9 @@ export class DemoServer {
       updatedAt: now,
       deletedAt: null,
     };
-    const ps: ProjectState = { project: { id, name, rootNodeId: rootId, createdAt: now, archivedAt: null }, store: new TreeStore([root]), deps: [], log: [], serverSeq: 0, activity: [] };
+    const ps: ProjectState = { project: { id, name, rootNodeId: rootId, createdAt: now, archivedAt: null }, store: new TreeStore([root]), deps: [], log: [], serverSeq: 0, activity: [], comments: [] };
     this.projects.set(id, ps);
-    this.logActivity(ps, rootId, 'user', 'node_created', { title: name, parentId: null, project: true });
+    this.logActivity(ps, rootId, fixed.actor ?? 'user', 'node_created', { title: name, parentId: null, project: true });
 
     let warnings: { lineNo: number; message: string }[] = [];
     let results: OpResult[] = [];
@@ -902,11 +1044,12 @@ export class DemoServer {
     const today = todayIso();
     const pending = this.changes.filter((c) => c.status === 'pending').map((c) => this.withCtx(c));
     type Flat = TodayItem & { projectId: string; projectName: string };
-    const res = { today, overdue: [] as Flat[], dueToday: [] as Flat[], dueTomorrow: [] as Flat[], nudgeDue: [] as Flat[], pending };
+    const res = { today, focus: [] as Flat[], overdue: [] as Flat[], dueToday: [] as Flat[], dueTomorrow: [] as Flat[], nudgeDue: [] as Flat[], pending, questions: this.questions() };
     for (const ps of this.projects.values()) {
       if (ps.project.archivedAt) continue;
       const view = computeToday(ps.store, computeRollup(ps.store), this.pendingFor(ps.project.id), { today });
       const tag = (items: TodayItem[]): Flat[] => items.map((i) => ({ ...i, projectId: ps.project.id, projectName: ps.project.name }));
+      res.focus.push(...tag(view.focus));
       res.overdue.push(...tag(view.overdue));
       res.dueToday.push(...tag(view.dueToday));
       res.dueTomorrow.push(...tag(view.dueTomorrow));
@@ -915,7 +1058,170 @@ export class DemoServer {
     const byDue = (a: Flat, b: Flat) => (a.derived.dueDate! < b.derived.dueDate! ? -1 : a.derived.dueDate! > b.derived.dueDate! ? 1 : 0);
     res.overdue.sort(byDue);
     res.nudgeDue.sort(byDue);
+    res.focus.sort((a, b) => a.node.priority - b.node.priority || (a.derived.dueDate ?? '9999').localeCompare(b.derived.dueDate ?? '9999'));
     return res;
+  }
+
+  // ----- comments -----
+
+  findComment(id: string): { ps: ProjectState; comment: NodeComment } | null {
+    for (const ps of this.projects.values()) {
+      const comment = ps.comments.find((c) => c.id === id);
+      if (comment) return { ps, comment };
+    }
+    return null;
+  }
+
+  /** Add a comment (or a reply) on a node. A reply from the other side closes the question it answers. */
+  comment(nodeId: string, input: { id?: string; body: string; needsReply?: boolean; replyTo?: string | null }, author: CommentAuthor): NodeComment {
+    const { ps, node } = this.locate(nodeId);
+    let c: NodeComment;
+    try {
+      c = newComment({ id: input.id ?? newId(), nodeId: node.id, author, body: input.body, needsReply: input.needsReply, replyTo: input.replyTo ?? null }, nowIso());
+    } catch (e) {
+      throw badRequest((e as Error).message);
+    }
+    if (c.replyTo && !ps.comments.some((x) => x.id === c.replyTo)) c.replyTo = null;
+    const before = ps.comments;
+    ps.comments = addComment(ps.comments, c);
+    if (ps.comments !== before) {
+      this.dirty('comments', ps.project.id);
+      this.logActivity(ps, node.id, author, 'commented', { title: node.title, body: clipText(c.body, 80), needsReply: c.needsReply, reply: !!c.replyTo });
+    }
+    return ps.comments.find((x) => x.id === c.id) ?? c;
+  }
+
+  resolveCommentById(id: string, actor: Actor): NodeComment {
+    const hit = this.findComment(id);
+    if (!hit) throw notFound('comment');
+    hit.ps.comments = resolveComment(hit.ps.comments, id, nowIso());
+    this.dirty('comments', hit.ps.project.id);
+    this.logActivity(hit.ps, hit.comment.nodeId, actor, 'comment_resolved', { title: hit.ps.store.get(hit.comment.nodeId)?.title });
+    return hit.ps.comments.find((c) => c.id === id)!;
+  }
+
+  /** Open threads across live projects: what waits for the owner, and what the owner handed to Claude. */
+  questions(): { forOwner: QuestionEntry[]; forClaude: QuestionEntry[] } {
+    const forOwner: QuestionEntry[] = [];
+    const forClaude: QuestionEntry[] = [];
+    for (const ps of this.projects.values()) {
+      if (ps.project.archivedAt) continue;
+      const live = ps.comments.filter((c) => ps.store.live(c.nodeId));
+      const entry = (c: NodeComment): QuestionEntry => ({ comment: c, nodeTitle: ps.store.get(c.nodeId)?.title ?? '', path: ps.store.path(c.nodeId), projectId: ps.project.id, projectName: ps.project.name });
+      forOwner.push(...waitingFor(live, 'owner').map(entry));
+      forClaude.push(...waitingFor(live, 'claude').map(entry));
+    }
+    const byTime = (a: QuestionEntry, b: QuestionEntry) => (a.comment.createdAt < b.comment.createdAt ? -1 : 1);
+    return { forOwner: forOwner.sort(byTime), forClaude: forClaude.sort(byTime) };
+  }
+
+  /** Comments of one node, oldest first (cloud tools). */
+  commentsOf(nodeId: string): NodeComment[] {
+    const { ps } = this.locate(nodeId);
+    return ps.comments.filter((c) => c.nodeId === nodeId);
+  }
+
+  // ----- library / metrics -----
+
+  listLibrary(filter: { type?: LibraryType; q?: string; nodeId?: string } = {}): LibraryEntry[] {
+    const q = filter.q?.trim().toLowerCase();
+    return [...this.library.values()]
+      .filter((e) => (!filter.type || e.type === filter.type) && (!filter.nodeId || e.nodeId === filter.nodeId))
+      .filter((e) => !q || e.title.toLowerCase().includes(q) || e.body.toLowerCase().includes(q) || e.tags.some((t) => t.toLowerCase().includes(q)) || e.people.toLowerCase().includes(q))
+      .sort((a, b) => ((b.date ?? b.updatedAt.slice(0, 10)).localeCompare(a.date ?? a.updatedAt.slice(0, 10)) || (a.updatedAt < b.updatedAt ? 1 : -1)));
+  }
+
+  /** Create an entry (no id, or an unknown one) or merge fields into an existing one. */
+  saveLibraryEntry(input: Partial<LibraryEntry>, source: 'user' | 'claude'): LibraryEntry {
+    const old = input.id ? (this.library.get(input.id) ?? null) : null;
+    const e = normalizeLibraryEntry({ ...(old ?? {}), ...input, id: input.id ?? newId(), source: old?.source ?? source, createdAt: old?.createdAt ?? nowIso(), updatedAt: nowIso() }, old);
+    if (!e) throw badRequest('a library entry needs a type (knowledge / minutes) and a title');
+    if (e.nodeId) {
+      // keep the project link in step with the node it points at
+      try {
+        e.projectId = this.locate(e.nodeId).ps.project.id;
+      } catch {
+        e.nodeId = null;
+      }
+    }
+    this.library.set(e.id, e);
+    this.dirty('library', e.id);
+    return e;
+  }
+
+  metricRows(): MetricRow[] {
+    const out: MetricRow[] = [];
+    for (const ps of this.projects.values()) {
+      if (ps.project.archivedAt) continue;
+      for (const n of ps.store.all()) for (const metric of n.metrics ?? []) out.push({ metric, nodeId: n.id, nodeTitle: n.title, path: ps.store.path(n.id), projectId: ps.project.id, projectName: ps.project.name });
+    }
+    return out;
+  }
+
+  // ----- inbox: edit requests dropped by a Claude session outside the page -----
+
+  /**
+   * Apply one request with actor 'claude' (key fields become 待确认 like any other Claude edit) and
+   * return it with its outcome filled in. Ids derive from the request id, so applying the same
+   * request again — on a second device that saw it at the same moment — changes nothing.
+   */
+  applyInbox(req: InboxRequest): InboxRequest {
+    const ops = Array.isArray(req.ops) ? req.ops.slice(0, MAX_INBOX_OPS) : [];
+    const refs = new Map<string, string>();
+    const results: InboxResult[] = [];
+    const now = nowIso();
+    const ctx: InboxContext = {
+      locate: (id) => {
+        try {
+          const { ps, node } = this.locate(id);
+          return { projectId: ps.project.id, store: ps.store, node };
+        } catch {
+          return null;
+        }
+      },
+      projectRoot: (pid) => {
+        const ps = this.projects.get(pid);
+        const node = ps?.store.live(ps.project.rootNodeId);
+        return ps && node ? { projectId: pid, store: ps.store, node } : null;
+      },
+      findComment: (id) => {
+        const hit = this.findComment(id);
+        return hit ? { projectId: hit.ps.project.id, comment: hit.comment } : null;
+      },
+      contacts: this.contacts,
+      refs,
+      requestId: req.id,
+      now,
+      today: todayIso(),
+      actor: 'claude',
+      clientId: 'claude',
+    };
+    ops.forEach((raw, index) => {
+      try {
+        const a = planInboxOp(raw, index, ctx);
+        if (a.kind === 'error') results.push({ index, ok: false, status: 'error', message: a.message });
+        else if (a.kind === 'op') {
+          const ps = this.proj(a.projectId);
+          const r = this.applyOps(ps, [a.op], { actor: 'claude', clientId: 'claude', reason: a.reason ?? req.note }).results[0]!;
+          const nodeId = a.op.type === 'create_node' ? a.op.node.id : a.op.nodeId;
+          if (!r.ok) results.push({ index, ok: false, status: 'error', nodeId, projectId: a.projectId, message: `${r.error ?? 'error'}: ${r.message ?? ''}` });
+          else results.push({ index, ok: true, status: r.changeIds?.length ? 'pending' : 'applied', nodeId, projectId: a.projectId, ...(r.changeIds?.length ? { changeIds: r.changeIds } : {}) });
+        } else if (a.kind === 'comment') {
+          const c = this.comment(a.comment.nodeId, { id: a.comment.id, body: a.comment.body, needsReply: a.comment.needsReply, replyTo: a.comment.replyTo }, 'claude');
+          results.push({ index, ok: true, status: 'applied', nodeId: c.nodeId, projectId: a.projectId, commentId: c.id });
+        } else if (a.kind === 'resolve') {
+          this.resolveCommentById(a.commentId, 'claude');
+          results.push({ index, ok: true, status: 'applied', projectId: a.projectId, commentId: a.commentId });
+        } else {
+          const made = this.createProject({ name: a.name, outline: a.outline }, { id: `${req.id}-p${index}`, rootId: `${req.id}-n${index}`, actor: 'claude' });
+          if (a.ref) refs.set(a.ref, made.project.rootNodeId);
+          results.push({ index, ok: true, status: 'applied', projectId: made.project.id, nodeId: made.project.rootNodeId });
+        }
+      } catch (e) {
+        results.push({ index, ok: false, status: 'error', message: (e as Error)?.message ?? String(e) });
+      }
+    });
+    return { ...req, ops, status: inboxStatus(results), appliedAt: now, results, updatedAt: now };
   }
 
   nudge(nodeId: string, template?: string, actor: Actor = 'user'): { text: string; node: TNode } {
@@ -1157,7 +1463,7 @@ function activityFor(op: Op, before: TNode | undefined, changed: TNode[]): { kin
       return { kind: 'node_created', payload: { title: op.node.title, parentId: op.node.parentId } };
     case 'update_node': {
       const fields: Record<string, { from: unknown; to: unknown }> = {};
-      for (const k of Object.keys(op.patch) as (keyof NodePatch)[]) fields[k] = { from: before?.[k] ?? null, to: op.patch[k] };
+      for (const k of Object.keys(op.patch) as (keyof NodePatch)[]) fields[k] = { from: brief(before?.[k] ?? null), to: brief(op.patch[k]) };
       const onlyNudge = Object.keys(op.patch).length === 1 && op.patch.lastNudgedAt !== undefined;
       // tasks pinned to this node's date moved with it (relative scheduling)
       const shifted = changed.filter((n) => n.id !== op.nodeId).length;
@@ -1170,4 +1476,40 @@ function activityFor(op: Op, before: TNode | undefined, changed: TNode[]): { kin
     case 'restore_node':
       return { kind: 'restored', payload: { title: changed[0]?.title, count: changed.length } };
   }
+}
+
+function clipText(s: string, max: number): string {
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** A value as the activity log keeps it: long text cut, lists reduced to their size. */
+function brief(v: unknown): unknown {
+  if (typeof v === 'string') return clipText(v, ACTIVITY_TEXT_MAX);
+  if (Array.isArray(v) && v.some((x) => x && typeof x === 'object')) return `${v.length} 项`;
+  return v;
+}
+
+/** A library entry with every field present and of the right type, or null when it has no usable type / title. */
+function normalizeLibraryEntry(raw: Record<string, unknown>, old: LibraryEntry | null): LibraryEntry | null {
+  const type = raw.type as LibraryType;
+  const title = String(raw.title ?? '').trim();
+  const id = String(raw.id ?? '');
+  if (!id || !(LIBRARY_TYPES as readonly string[]).includes(type) || !title) return null;
+  const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
+  const date = typeof raw.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : null;
+  const now = nowIso();
+  return {
+    id,
+    type,
+    title: clipText(title, 200),
+    body: str(raw.body).slice(0, MAX_LIBRARY_BODY),
+    date,
+    tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 20) : [],
+    people: str(raw.people),
+    nodeId: typeof raw.nodeId === 'string' && raw.nodeId ? raw.nodeId : null,
+    projectId: typeof raw.projectId === 'string' && raw.projectId ? raw.projectId : null,
+    source: raw.source === 'claude' ? 'claude' : 'user',
+    createdAt: str(raw.createdAt, old?.createdAt ?? now),
+    updatedAt: str(raw.updatedAt, now),
+  };
 }

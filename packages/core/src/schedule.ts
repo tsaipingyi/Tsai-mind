@@ -13,7 +13,7 @@ export function computeCriticalPath(store: TreeStore, derived: Map<string, Deriv
   const path: string[] = [root.id];
   let cur: TNode = root;
   for (;;) {
-    const kids = store.children(cur.id).filter((k) => k.kind !== 'note');
+    const kids = store.children(cur.id).filter((k) => k.kind !== 'note' && !k.standing);
     if (kids.length === 0) break;
     let best: TNode | null = null;
     let bestDue: ISODate | null = null;

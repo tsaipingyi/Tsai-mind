@@ -48,6 +48,12 @@ function fieldChange(k: string, v: unknown): string {
   if (k === 'lastNudgedAt') return '催办';
   if (k === 'anchorId') return v ? '设为相对排期' : '解除了相对排期';
   if (k === 'offsetDays') return typeof v === 'number' ? `${label} → ${offsetLabel(v)}` : `改了${label}`;
+  if (k === 'focus') return v ? '标为「现在该做」' : '取消了「现在该做」';
+  if (k === 'standing') return v ? '设为常驻目标' : '取消了常驻目标';
+  if (k === 'currentState') return '更新了现状';
+  if (k === 'currentStateAt') return '';
+  if (k === 'metrics') return '更新了指标';
+  if (k === 'links') return '更新了成果物';
   return `改了${label}`;
 }
 
@@ -85,12 +91,22 @@ export function describeActivity(a: Activity): string {
       return '添加了前置任务';
     case 'dependency_removed':
       return '移除了前置任务';
+    case 'commented':
+      return `${p.reply ? '回复' : p.needsReply ? '提问' : '评论'}：${String(p.body ?? '')}`;
+    case 'comment_resolved':
+      return '结掉了一条提问';
     case 'field_changed':
     case 'update_node':
     case 'update': {
       const fields = p.fields as Record<string, { from: unknown; to: unknown }> | undefined;
       const moved = typeof p.shifted === 'number' && p.shifted > 0 ? `，连动 ${p.shifted} 件任务` : '';
-      if (fields) return Object.entries(fields).map(([k, v]) => fieldChange(k, v?.to)).join('，') + moved;
+      if (fields)
+        return (
+          Object.entries(fields)
+            .map(([k, v]) => fieldChange(k, v?.to))
+            .filter(Boolean)
+            .join('，') + moved
+        );
       const patch = (p.patch ?? p) as Record<string, unknown>;
       const keys = Object.keys(patch).filter((k) => k in FIELD_LABEL);
       return keys.length ? keys.map((k) => fieldChange(k, patch[k])).join('，') : '更新了节点';

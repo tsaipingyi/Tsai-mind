@@ -3181,3 +3181,701 @@ button.cloud-pill:hover {
   color: var(--orange-deep, #b5521b);
   white-space: nowrap;
 }
+
+/* ============================================================================
+   Goal sheet: flags, 现状 / 完成标准, metrics, deliverables, comments, library
+   (white ground; orange only where the owner has to look or act)
+   ========================================================================== */
+
+/* small text buttons and notes used by the blocks below, wherever they sit */
+.flags .lock,
+.sheet-text .note,
+.metrics .lock,
+.metrics .note,
+.links .lock,
+.links .note,
+.comments .lock,
+.comments .note,
+.lib-links .lock,
+.lib-links .note,
+.lib .lock,
+.lib .note,
+.lib-phone .lock,
+.lib-phone .note,
+.lib-editor .lock,
+.lib-editor .note,
+.question-card .note {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.metrics .lock,
+.links .lock,
+.comments .lock,
+.lib-links .lock,
+.lib .lock,
+.lib-phone .lock,
+.lib-editor .lock {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ink-2);
+  padding: 0 4px;
+  font-family: inherit;
+}
+.metrics .lock:hover,
+.links .lock:hover,
+.comments .lock:hover,
+.lib-links .lock:hover,
+.lib .lock:hover,
+.lib-editor .lock:hover {
+  color: var(--orange-deep);
+}
+.lock.red,
+.comments .lock.red {
+  color: var(--red);
+}
+.lock.add {
+  padding: 2px 0;
+  text-align: left;
+}
+
+/* ★ / ∞ before a title */
+.marks {
+  color: var(--orange-deep);
+  font-weight: 700;
+}
+
+/* ---------- flags ---------- */
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.flag {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.flag:hover {
+  border-color: var(--ink-3);
+}
+.flag.focus.on {
+  border-color: var(--orange);
+  background: var(--orange-soft);
+  color: var(--orange-deep);
+  font-weight: 500;
+}
+.flag.standing.on {
+  border-color: var(--ink-2);
+  color: var(--ink);
+  font-weight: 500;
+}
+.flags.phone {
+  margin: 0;
+  gap: 8px;
+}
+.flags.phone .flag {
+  height: 36px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+
+/* ---------- 现状 / 完成标准 ---------- */
+.sheet-text {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.textarea.sheet {
+  min-height: 56px;
+}
+.sheet-text.phone {
+  gap: 12px;
+}
+.sheet-text.phone label.field > span {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.ph-desc.sheet {
+  min-height: 66px;
+}
+
+/* ---------- metrics ---------- */
+.metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.metric-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.metric-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.metric-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.metric-value {
+  width: 96px;
+  flex: none;
+}
+.metric-row .note {
+  white-space: nowrap;
+}
+.metric-bar {
+  flex: 1;
+  min-width: 40px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+  display: inline-block;
+}
+.metric-bar i {
+  display: block;
+  height: 100%;
+  background: var(--st-in_progress);
+  border-radius: 3px;
+}
+.spark {
+  flex: none;
+}
+.metric-add,
+.link-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.metric-add .input,
+.link-add .input {
+  flex: 1 1 100%;
+}
+.metric-add .input.mono {
+  flex: 1 1 40%;
+}
+.metric-add .input:nth-of-type(3) {
+  flex: 1 1 30%;
+}
+.metrics.phone .input,
+.links.phone .input {
+  height: 40px;
+  font-size: 16px;
+  border-radius: 10px;
+}
+.metrics.phone .lock,
+.links.phone .lock,
+.lib-links.phone .lock,
+.comments.phone .lock {
+  font-size: 14px;
+  padding: 4px 6px;
+}
+
+/* ---------- deliverables ---------- */
+.links,
+.lib-links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.link-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.link-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  font: inherit;
+  color: var(--orange-deep);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.link-main:hover {
+  text-decoration: underline;
+}
+.link-main.path {
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}
+.link-main.path .mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  word-break: break-all;
+}
+.link-main.lib {
+  color: var(--ink);
+}
+.lib-links-add {
+  display: flex;
+  gap: 12px;
+}
+
+/* ---------- comments ---------- */
+.comments {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cm {
+  border-left: 2px solid var(--line);
+  padding: 0 0 0 10px;
+}
+.cm.reply {
+  margin-left: 14px;
+}
+.cm.asks {
+  border-left-color: var(--orange);
+}
+.cm-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+.cm-who {
+  font-weight: 500;
+  color: var(--ink);
+}
+.cm-who.claude {
+  color: var(--orange-deep);
+}
+.cm-tag {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.cm-tag.ask {
+  border-color: transparent;
+  background: var(--orange-soft);
+  color: var(--orange-deep);
+}
+.cm-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+}
+.cm-actions {
+  display: flex;
+  gap: 4px;
+  margin: 2px 0 0 -4px;
+}
+.cm-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.textarea.cm-input {
+  min-height: 56px;
+}
+.cm-send {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.cm-check input {
+  accent-color: var(--orange);
+}
+.comments.phone .cm-body {
+  font-size: 16px;
+  line-height: 22px;
+}
+.comments.phone .cm-head,
+.comments.phone .cm-check {
+  font-size: 13px;
+}
+.comments.phone .ph-desc.cm-input {
+  min-height: 66px;
+}
+.comments.phone .btn.sm {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 15px;
+  border-radius: 10px;
+}
+
+/* ---------- 等我回复 ---------- */
+.question-card {
+  background: var(--orange-soft);
+  border-left: 3px solid var(--orange);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: 10px 12px;
+}
+.q-meta {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.q-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+  margin: 4px 0 8px;
+}
+.q-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.textarea.q-input {
+  min-height: 44px;
+}
+.q-actions {
+  display: flex;
+  gap: 6px;
+}
+.question-card.phone {
+  border-left: 0;
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.question-card.phone .q-meta {
+  font-size: 13px;
+}
+.question-card.phone .q-body {
+  font-size: 17px;
+  line-height: 24px;
+}
+.question-card.phone .ph-desc.q-input {
+  min-height: 56px;
+  background: var(--paper);
+}
+.question-card.phone .q-actions {
+  gap: 8px;
+}
+.question-card.phone .ph-btn.primary {
+  flex: 1 1 0;
+}
+
+/* ---------- library ---------- */
+.page.lib {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.lib-head {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-bottom: 16px;
+  flex: none;
+}
+.lib-head h1 {
+  margin: 0;
+}
+.lib-tabs {
+  display: flex;
+  gap: 4px;
+}
+.lib-tab {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lib-tab:hover {
+  background: var(--paper-2);
+}
+.lib-tab.active {
+  border-color: var(--orange);
+  background: var(--orange-soft);
+  color: var(--orange-deep);
+  font-weight: 500;
+}
+.lib-tab .count {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.lib-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 24px;
+}
+.lib-side {
+  width: 340px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.lib-tools {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.lib-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+.lib-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid transparent;
+  background: transparent;
+  padding: 10px 10px 10px 9px;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.lib-row:hover {
+  background: var(--paper-2);
+}
+.lib-row.active {
+  border-left-color: var(--orange);
+  background: var(--orange-soft);
+}
+.lib-row-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-row-sub {
+  font-size: 12px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-row-body {
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lib-main .empty-side {
+  color: var(--ink-3);
+  padding-top: 60px;
+  text-align: center;
+}
+.lib-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lib-editor .title-input {
+  width: 100%;
+  font-size: 20px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+}
+.lib-editor .title-input:hover,
+.lib-editor .title-input:focus {
+  border-color: var(--line);
+  outline: none;
+}
+.lib-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.lib-fields label.field {
+  flex: 1 1 160px;
+}
+.textarea.lib-body-input {
+  flex: 1;
+  min-height: 240px;
+  resize: none;
+}
+.lib-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.lib-foot .spacer {
+  flex: 1;
+}
+.lib-metrics {
+  width: 100%;
+  max-width: 980px;
+  border-collapse: collapse;
+}
+.lib-metrics th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.lib-metrics td {
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.lib-metrics td.name {
+  font-weight: 500;
+}
+.lib-metrics td.mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.lib-metrics .metric-bar {
+  display: block;
+  width: 120px;
+}
+.lib-metrics .lock {
+  padding: 0;
+  text-align: left;
+  font-size: 13px;
+}
+
+/* library on the phone */
+.lib-phone .lib-tabs {
+  gap: 8px;
+}
+.lib-phone .lib-tab {
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 20px;
+  border-color: var(--line);
+  font-size: 15px;
+}
+.lib-phone .lib-tab.active {
+  border-color: var(--orange);
+}
+.lib-phone .lib-tools {
+  flex-direction: column;
+}
+.lib-phone .lib-tools .input,
+.lib-phone .lib-fields .input {
+  height: 44px;
+  font-size: 16px;
+  border-radius: 10px;
+}
+.lib-phone .lib-tools .btn {
+  height: 44px;
+  justify-content: center;
+  font-size: 16px;
+  border-radius: 10px;
+}
+.lib-phone .lib-list {
+  overflow: visible;
+}
+.lib-phone .lib-row {
+  padding: 12px 0;
+  border-left: 0;
+}
+.lib-phone .lib-row-title {
+  font-size: 17px;
+}
+.lib-phone .lib-row-sub,
+.lib-phone .lib-row-body {
+  font-size: 13px;
+}
+.lib-editor.phone .ph-desc.lib-body-input {
+  min-height: 320px;
+}
+.lib-editor.phone .lib-foot {
+  flex-wrap: wrap;
+}
+.lib-editor.phone .btn.sm {
+  height: 40px;
+  padding: 0 16px;
+  font-size: 15px;
+  border-radius: 10px;
+}
+.lib-phone .lib-metrics th:nth-child(4),
+.lib-phone .lib-metrics td:nth-child(4),
+.lib-phone .lib-metrics th:nth-child(5),
+.lib-phone .lib-metrics td:nth-child(5) {
+  display: none;
+}
+.lib-phone .lib-metrics .metric-bar {
+  width: 56px;
+}
+
+/* four tabs instead of three */
+.tabbar .tab {
+  min-width: 0;
+}
+
+/* long phone pages scroll; their blocks must keep their height instead of being squeezed */
+.ph-node > *,
+.ph-today > *,
+.lib-phone > * {
+  flex-shrink: 0;
+}

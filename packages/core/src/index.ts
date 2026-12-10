@@ -7,3 +7,7 @@ export * from './rules.js';
 export * from './today.js';
 export * from './outline.js';
 export * from './schedule.js';
+export * from './metrics.js';
+export * from './comments.js';
+export * from './digest.js';
+export * from './inbox.js';

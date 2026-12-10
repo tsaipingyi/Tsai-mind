@@ -13,8 +13,12 @@ export interface Derived {
   doneLeafCount: number;
 }
 
+/**
+ * Notes never count. A 常驻目标 (standing goal) is an ongoing responsibility with no finish line, so it
+ * does not hold back — or complete — its parent either.
+ */
 function countsForRollup(n: TNode): boolean {
-  return n.kind !== 'note';
+  return n.kind !== 'note' && !n.standing;
 }
 
 /**
@@ -28,8 +32,8 @@ export function computeRollup(store: TreeStore): Map<string, Derived> {
   const visit = (n: TNode): Derived => {
     const kids = store.children(n.id).filter(countsForRollup);
     const kidDerived = kids.map(visit);
-    // children of kind note still get their own derived entries
-    for (const note of store.children(n.id).filter((c) => !countsForRollup(c))) visit(note);
+    // children that do not count (notes, standing goals) still get their own derived entries
+    for (const other of store.children(n.id).filter((c) => !countsForRollup(c))) visit(other);
 
     let d: Derived;
     if (kidDerived.length === 0) {
@@ -60,8 +64,14 @@ export function computeRollup(store: TreeStore): Map<string, Derived> {
       let startDate = n.startDate;
       let dueDate = n.dueDate;
       if (n.dateMode === 'auto') {
-        const starts = kidDerived.map((k) => k.startDate).filter((x): x is string => x != null);
-        const dues = kidDerived.map((k) => k.dueDate).filter((x): x is string => x != null);
+        // a standing goal looks ahead: only the work still open gives it dates
+        const dated = n.standing ? kidDerived.filter((k) => k.status !== 'done') : kidDerived;
+        const starts = dated.map((k) => k.startDate).filter((x): x is string => x != null);
+        const dues = dated.map((k) => k.dueDate).filter((x): x is string => x != null);
+        if (n.standing) {
+          startDate = null;
+          dueDate = null;
+        }
         if (starts.length) startDate = starts.reduce((a, b) => (a < b ? a : b));
         if (dues.length) dueDate = dues.reduce((a, b) => (a > b ? a : b));
       }
@@ -83,6 +93,8 @@ export function computeRollup(store: TreeStore): Map<string, Derived> {
         doneLeafCount: kidDerived.reduce((a, k) => a + k.doneLeafCount, 0),
       };
     }
+    // a standing goal is never finished: with everything under it done it is simply running
+    if (n.standing && d.status === 'done') d = { ...d, status: 'in_progress' };
     out.set(n.id, d);
     return d;
   };

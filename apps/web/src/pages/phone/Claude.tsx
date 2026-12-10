@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import type { AssistantMessage, ToolCall } from '../../api/types';
 import { useChat } from '../../state/chat';
 import { useProject } from '../../state/project';
+import { confirmToast } from '../../state/toast';
 import { ASSISTANT_ENV, renderMarkdownLight } from '../../editor/ChatPanel';
 import { toolLabel, toolOutcome } from '../../editor/toolLabel';
 import { ArrowUpIcon, ChevronDownIcon } from '../../components/icons';
@@ -189,7 +190,9 @@ export function PhoneClaudePage() {
                   type="button"
                   className="ph-link"
                   onClick={() => {
-                    if (confirm('删除这个对话？')) void removeSession(s.id);
+                    void confirmToast('删除这个对话？', '删除').then((ok) => {
+                      if (ok) void removeSession(s.id);
+                    });
                   }}
                   aria-label="删除对话"
                 >

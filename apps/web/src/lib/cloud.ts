@@ -66,3 +66,6 @@ export const CLOUD_RETRY_EVENT = 'tsaimind:cloud-retry';
 
 /** The custom event cloud mode fires after it pulls a newer copy of a project (`detail.projectId`). */
 export const PROJECT_CHANGED_EVENT = 'tsaimind:project-changed';
+
+/** Fired on `window` when a library entry was added, changed or removed from outside this page. */
+export const LIBRARY_CHANGED_EVENT = 'tsaimind:library-changed';

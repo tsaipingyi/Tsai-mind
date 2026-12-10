@@ -6,7 +6,13 @@
  *   meta/contacts       { contacts, updatedAt }
  *   projects/<id>       { project, nodes (live + deleted ≤ 30 days), dependencies, changes, batches,
  *                         activity (last 200), opLog (last 100 ops with inverses), serverSeq, updatedAt }
+ *   comments/<projectId> { projectId, comments, updatedAt } — apart from the project document, so that a
+ *                         page on an older build (which writes projects whole) cannot drop them
  *   chats/<sessionId>   { session, messages, updatedAt }
+ *   library/<id>        one knowledge / minutes entry, flat (Claude sessions may write these directly)
+ *   inbox/<id>          an edit request from a Claude session: applied here, outcome written back
+ *   digest/now, digest/<projectId>   derived summaries for Claude (rewritten when their hash changes)
+ *   meta/guide          the read / write instructions for Claude sessions
  *
  * Boot: read everything, or seed a first-run state when the store is empty. Writes: the server calls
  * `onDirty(kind, id)` after every mutation; each document is debounced 400 ms and written whole with
@@ -14,8 +20,10 @@
  * `onSnapshot` on `projects` / `meta/*` / `chats`; a confirmed snapshot newer than what this page
  * knows replaces the in-memory state and reloads the open project.
  */
-import type { ChatDoc, DemoServer, DirtyKind, ProjectDoc } from '../demo/mockApi';
-import { CLOUD_RETRY_EVENT } from '../lib/cloud';
+import type { InboxRequest } from '@tsai-mind/core';
+import { HISTORY_LEVELS, type ChatDoc, type DemoServer, type DirtyKind, type ProjectDoc } from '../demo/mockApi';
+import { CLOUD_RETRY_EVENT, LIBRARY_CHANGED_EVENT } from '../lib/cloud';
+import { GUIDE_TEXT, GUIDE_TITLE, GUIDE_VERSION } from './guide';
 import { useProject } from '../state/project';
 import { toast, useToasts } from '../state/toast';
 import { hasClaudeRuntime, useCapability } from './capabilities';
@@ -35,7 +43,11 @@ import {
 import type { DB, DbError, DocumentSnapshot, PermissionState, Permissions, QuerySnapshot } from './types';
 
 const DEBOUNCE_MS = 400;
+/** digests follow the edits at a distance: one write after the typing stops, not one per keystroke */
+const DIGEST_DEBOUNCE_MS = 4000;
 const MAX_DOC_BYTES = 240 * 1024;
+/** applied inbox requests are kept this long so the session that sent them can read the outcome */
+const INBOX_KEEP_DAYS = 14;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -44,7 +56,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  */
 export const PROJECT_CHANGED_EVENT = 'tsaimind:project-changed';
 
-type DocKey = string; // 'meta/account' | 'meta/contacts' | 'projects/<id>' | 'chats/<id>'
+type DocKey = string; // 'meta/account' | 'meta/contacts' | 'projects/<id>' | 'comments/<id>' | 'chats/<id>' | 'library/<id>'
 
 function bytes(s: string): number {
   return new TextEncoder().encode(s).length;
@@ -98,6 +110,16 @@ export class CloudPersister {
   private tooLargeWarned = new Set<DocKey>();
   private unsubs: (() => void)[] = [];
   private hasError = false;
+  /** projects (by id), '*' for all, and 'now' whose digest needs a rebuild */
+  private digestDirty = new Set<string>();
+  private digestTimer: ReturnType<typeof setTimeout> | null = null;
+  /** hash of the digest last written (or found) per document id */
+  private digestHashes = new Map<string, string>();
+  private digestBusy = false;
+  private inboxBusy = false;
+  private inboxDone = new Set<string>();
+  private inboxLatest: DocumentSnapshot[] | null = null;
+  private trimNoted = new Set<DocKey>();
 
   constructor(private server: DemoServer) {}
 
@@ -141,6 +163,29 @@ export class CloudPersister {
     this.installFlushHooks();
     this.booted = true;
     if (!this.hasError) setCloudStatus({ state: this.local ? 'local' : 'ready', message: this.local ? LOCAL_MESSAGE : undefined });
+    void this.afterBoot();
+  }
+
+  /** Housekeeping that must not hold the first paint: the guide, and digests that fell behind. */
+  private async afterBoot(): Promise<void> {
+    const db = this.db;
+    if (!db || this.local) return;
+    try {
+      const have = await db.collection(CLOUD_DOCS.digest).get();
+      for (const d of have.docs) {
+        const hash = d.data()?.hash;
+        if (typeof hash === 'string') this.digestHashes.set(d.id, hash);
+      }
+    } catch (e) {
+      console.warn('cloud: could not read the digests', e);
+    }
+    this.scheduleDigest('*');
+    try {
+      const g = await db.doc(CLOUD_DOCS.guide).get();
+      if (!g.exists || g.data()?.v !== GUIDE_VERSION) await db.doc(CLOUD_DOCS.guide).set({ v: GUIDE_VERSION, title: GUIDE_TITLE, text: GUIDE_TEXT, updatedAt: new Date().toISOString() });
+    } catch (e) {
+      console.warn('cloud: could not write the guide', e);
+    }
   }
 
   // ----- offline: why, and the way back -----
@@ -259,11 +304,21 @@ export class CloudPersister {
 
   private async load(): Promise<void> {
     const db = this.db!;
-    const [acc, contacts, projects, chats] = await Promise.all([
+    const [acc, contacts, projects, chats, comments, library] = await Promise.all([
       db.doc(CLOUD_DOCS.account).get(),
       db.doc(CLOUD_DOCS.contacts).get(),
       db.collection(CLOUD_DOCS.projects).get(),
       db.collection(CLOUD_DOCS.chats).get(),
+      // strict on purpose: a comments document is written whole, so it must be known before it is edited
+      db.collection(CLOUD_DOCS.comments).get(),
+      // the library is an add-on: a failed read must not keep the plans from loading (the subscription fills it in)
+      db
+        .collection(CLOUD_DOCS.library)
+        .get()
+        .catch((e: unknown): { docs: DocumentSnapshot[] } => {
+          console.warn('cloud: could not read the library', e);
+          return { docs: [] };
+        }),
     ]);
     if (!acc.exists) {
       // empty store: first run
@@ -276,7 +331,9 @@ export class CloudPersister {
     this.importAccount(acc);
     if (contacts.exists) this.importContacts(contacts);
     for (const d of projects.docs) this.importProject(d);
+    for (const d of comments.docs) this.importComments(d);
     for (const d of chats.docs) this.importChat(d);
+    for (const d of library.docs) this.importLibrary(d);
   }
 
   private async seedStarter(): Promise<void> {
@@ -327,6 +384,20 @@ export class CloudPersister {
     this.remember(`${CLOUD_DOCS.chats}/${snap.id}`, data);
   }
 
+  private importComments(snap: DocumentSnapshot): void {
+    const data = thaw(snap.data());
+    if (!data) return;
+    this.server.importCommentsDoc(data, snap.id);
+    this.remember(`${CLOUD_DOCS.comments}/${snap.id}`, data);
+  }
+
+  private importLibrary(snap: DocumentSnapshot): void {
+    const data = thaw(snap.data());
+    if (!data) return;
+    this.server.importLibraryDoc(data, snap.id);
+    this.remember(`${CLOUD_DOCS.library}/${snap.id}`, data);
+  }
+
   // ----- cross-device -----
 
   private subscribe(): void {
@@ -374,7 +445,59 @@ export class CloudPersister {
           if (!isNewer(key, ch.doc)) continue;
           this.importProject(ch.doc);
           this.notifyProject(id, false);
+          // whoever wrote it (another device, a script) may not have refreshed the digest
+          this.scheduleDigest(id);
         }
+      }, onError),
+      db.collection(CLOUD_DOCS.comments).onSnapshot((snap: QuerySnapshot) => {
+        if (snap.metadata.hasPendingWrites) return;
+        for (const ch of snap.docChanges()) {
+          const id = ch.doc.id;
+          const key = `${CLOUD_DOCS.comments}/${id}`;
+          if (ch.type === 'removed') {
+            if (this.timers.has(key) || this.inflight.has(key) || !this.known.has(key)) continue;
+            this.known.delete(key);
+            this.lastBody.delete(key);
+            this.server.importCommentsDoc(null, id);
+          } else {
+            if (!isNewer(key, ch.doc)) continue;
+            this.importComments(ch.doc);
+          }
+          this.notifyProject(id, false);
+          this.scheduleDigest(id);
+        }
+      }, onError),
+      db.collection(CLOUD_DOCS.library).onSnapshot((snap: QuerySnapshot) => {
+        if (snap.metadata.hasPendingWrites) return;
+        let changed = false;
+        for (const ch of snap.docChanges()) {
+          const key = `${CLOUD_DOCS.library}/${ch.doc.id}`;
+          if (this.timers.has(key) || this.inflight.has(key)) continue;
+          if (ch.type === 'removed') {
+            if (!this.server.removeLibraryEntry(ch.doc.id)) continue;
+            this.known.delete(key);
+            this.lastBody.delete(key);
+            changed = true;
+            continue;
+          }
+          // entries are also written by Claude sessions, which may not stamp updatedAt: go by content
+          const data = ch.doc.data();
+          if (!ch.doc.exists || !data || this.lastBody.get(key) === this.bodyOf(data)) continue;
+          this.importLibrary(ch.doc);
+          changed = true;
+        }
+        if (changed) {
+          this.scheduleDigest();
+          try {
+            window.dispatchEvent(new Event(LIBRARY_CHANGED_EVENT));
+          } catch {
+            /* ignore */
+          }
+        }
+      }, onError),
+      db.collection(CLOUD_DOCS.inbox).onSnapshot((snap: QuerySnapshot) => {
+        if (snap.metadata.hasPendingWrites) return;
+        void this.processInbox(snap.docs);
       }, onError),
       db.collection(CLOUD_DOCS.chats).onSnapshot((snap: QuerySnapshot) => {
         if (snap.metadata.hasPendingWrites) return;
@@ -419,11 +542,22 @@ export class CloudPersister {
       case 'project-delete':
         key = `${CLOUD_DOCS.projects}/${id}`;
         break;
+      case 'comments':
+      case 'comments-delete':
+        key = `${CLOUD_DOCS.comments}/${id}`;
+        break;
       case 'chat':
       case 'chat-delete':
         key = `${CLOUD_DOCS.chats}/${id}`;
         break;
+      case 'library':
+      case 'library-delete':
+        key = `${CLOUD_DOCS.library}/${id}`;
+        break;
     }
+    if (kind === 'project' || kind === 'project-delete' || kind === 'comments') this.scheduleDigest(id);
+    else if (kind === 'contacts') this.scheduleDigest('*');
+    else if (kind === 'library' || kind === 'library-delete') this.scheduleDigest();
     if (this.booted && kind === 'project' && useCloudStatus.getState().firstRun) {
       setCloudStatus({ firstRun: false });
       this.markDirty('account', 'account');
@@ -444,7 +578,9 @@ export class CloudPersister {
     if (key === CLOUD_DOCS.contacts) return this.server.exportContactsDoc();
     const [col, id] = key.split('/') as [string, string];
     if (col === CLOUD_DOCS.projects) return this.server.exportProjectDoc(id) as unknown as Record<string, unknown> | null;
+    if (col === CLOUD_DOCS.comments) return this.server.exportCommentsDoc(id) as unknown as Record<string, unknown> | null;
     if (col === CLOUD_DOCS.chats) return this.server.exportChatDoc(id) as unknown as Record<string, unknown> | null;
+    if (col === CLOUD_DOCS.library) return this.server.exportLibraryDoc(id) as unknown as Record<string, unknown> | null;
     return null;
   }
 
@@ -459,7 +595,19 @@ export class CloudPersister {
       this.markDirty(...this.kindOf(key));
       return;
     }
-    const doc = this.serialize(key);
+    let doc = this.serialize(key);
+    if (doc && key.startsWith(`${CLOUD_DOCS.projects}/`)) {
+      // near the size cap: keep less history (activity, undo log, deleted nodes) before giving up
+      const id = key.slice(CLOUD_DOCS.projects.length + 1);
+      for (let level = 1; level < HISTORY_LEVELS.length && bytes(JSON.stringify(doc)) > MAX_DOC_BYTES; level++) {
+        doc = this.server.exportProjectDoc(id, level) as unknown as Record<string, unknown> | null;
+        if (!doc) break;
+        if (!this.trimNoted.has(key)) {
+          this.trimNoted.add(key);
+          toast('这个项目的文档快到大小上限了：已自动少存一些活动记录和撤销记录，任务数据不受影响。', 'ok', 8000);
+        }
+      }
+    }
     if (doc && key.startsWith(`${CLOUD_DOCS.projects}/`) && bytes(JSON.stringify(doc)) > MAX_DOC_BYTES) {
       this.hasError = true;
       setCloudStatus({ state: 'error', message: chineseError('project_too_large', null) });
@@ -512,7 +660,127 @@ export class CloudPersister {
     if (key === CLOUD_DOCS.account) return ['account', 'account'];
     if (key === CLOUD_DOCS.contacts) return ['contacts', 'contacts'];
     const [col, id] = key.split('/') as [string, string];
-    return [col === CLOUD_DOCS.projects ? 'project' : 'chat', id];
+    return [col === CLOUD_DOCS.projects ? 'project' : col === CLOUD_DOCS.comments ? 'comments' : col === CLOUD_DOCS.library ? 'library' : 'chat', id];
+  }
+
+  // ----- digests (derived; best effort, never an error state) -----
+
+  /** Ask for a rebuild of one project's digest ('*' = all of them); `digest/now` always follows. */
+  scheduleDigest(projectId?: string): void {
+    if (!this.db || this.local) return;
+    if (projectId) this.digestDirty.add(projectId);
+    this.digestDirty.add('now');
+    if (this.digestTimer) clearTimeout(this.digestTimer);
+    this.digestTimer = setTimeout(() => void this.flushDigests(), DIGEST_DEBOUNCE_MS);
+  }
+
+  async flushDigests(): Promise<void> {
+    if (this.digestTimer) clearTimeout(this.digestTimer);
+    this.digestTimer = null;
+    const db = this.db;
+    if (!db || this.local || !this.digestDirty.size) return;
+    if (this.digestBusy) {
+      this.digestTimer = setTimeout(() => void this.flushDigests(), DIGEST_DEBOUNCE_MS);
+      return;
+    }
+    this.digestBusy = true;
+    const dirty = this.digestDirty;
+    this.digestDirty = new Set();
+    try {
+      const live = new Set(this.server.projectIds());
+      const ids = dirty.has('*') ? [...live] : [...dirty].filter((x) => x !== 'now' && x !== '*');
+      for (const id of ids) {
+        const digest = this.server.exportProjectDigest(id);
+        if (!digest) continue;
+        if (this.digestHashes.get(id) === digest.hash) continue;
+        await db.doc(`${CLOUD_DOCS.digest}/${id}`).set(digest as unknown as Record<string, unknown>);
+        this.digestHashes.set(id, digest.hash);
+      }
+      // digests of projects that no longer exist
+      for (const id of [...this.digestHashes.keys()]) {
+        if (id === 'now' || live.has(id)) continue;
+        await db.doc(`${CLOUD_DOCS.digest}/${id}`).delete();
+        this.digestHashes.delete(id);
+      }
+      const now = this.server.exportNowDigest();
+      if (this.digestHashes.get('now') !== now.hash) {
+        await db.doc(CLOUD_DOCS.digestNow).set(now as unknown as Record<string, unknown>);
+        this.digestHashes.set('now', now.hash);
+      }
+    } catch (e) {
+      console.warn('cloud: digest write failed', e);
+      // try again with the next change rather than in a loop
+      for (const x of dirty) this.digestDirty.add(x);
+    } finally {
+      this.digestBusy = false;
+    }
+  }
+
+  // ----- inbox: requests from Claude sessions outside the page -----
+
+  private async processInbox(docs: DocumentSnapshot[]): Promise<void> {
+    if (this.inboxBusy) {
+      this.inboxLatest = docs;
+      return;
+    }
+    const db = this.db;
+    if (!db) return;
+    this.inboxBusy = true;
+    const queued = (d: Record<string, unknown> | undefined) => !!d && (d.status === undefined || d.status === null || d.status === 'queued');
+    let applied = 0;
+    let pending = 0;
+    let failed = 0;
+    const touched = new Set<string>();
+    try {
+      const todo = docs
+        .filter((d) => d.exists && queued(d.data()) && !this.inboxDone.has(d.id))
+        .sort((a, b) => String(a.data()?.createdAt ?? '').localeCompare(String(b.data()?.createdAt ?? '')));
+      for (const d of todo) {
+        this.inboxDone.add(d.id);
+        const ref = db.doc(`${CLOUD_DOCS.inbox}/${d.id}`);
+        // another open page may have taken it a moment ago
+        const fresh = await ref.get();
+        const data = thaw(fresh.data());
+        if (!fresh.exists || !queued(data)) continue;
+        const now = new Date().toISOString();
+        const req: InboxRequest = { id: d.id, from: String(data!.from ?? 'claude'), ...(typeof data!.note === 'string' ? { note: data!.note } : {}), ops: Array.isArray(data!.ops) ? (data!.ops as InboxRequest['ops']) : [], createdAt: String(data!.createdAt ?? now), updatedAt: now };
+        const out = this.server.applyInbox(req);
+        for (const r of out.results ?? []) {
+          if (!r.ok) failed++;
+          else if (r.status === 'pending') pending++;
+          else applied++;
+          if (r.projectId) touched.add(r.projectId);
+        }
+        // the plans first, then the receipt: a request is never marked done before its edits are stored
+        await this.flushPending();
+        await ref.set(out as unknown as Record<string, unknown>);
+      }
+      // receipts older than the keep window
+      const cutoff = new Date(Date.now() - INBOX_KEEP_DAYS * 86_400_000).toISOString();
+      for (const d of docs.filter((x) => x.exists && !queued(x.data()) && String(x.data()?.appliedAt ?? x.data()?.updatedAt ?? '9') < cutoff).slice(0, 20)) {
+        await db.doc(`${CLOUD_DOCS.inbox}/${d.id}`).delete();
+      }
+    } catch (e) {
+      console.warn('cloud: inbox processing failed', e);
+    } finally {
+      this.inboxBusy = false;
+    }
+    if (applied + pending + failed > 0) {
+      const parts = [applied ? `已生效 ${applied} 项` : '', pending ? `${pending} 项进了待确认` : '', failed ? `${failed} 项没做成` : ''].filter(Boolean);
+      toast(`Claude 送来的改动：${parts.join('，')}`, failed ? 'error' : 'ok', 8000);
+      for (const id of touched) this.notifyProject(id, false);
+    }
+    const again = this.inboxLatest;
+    this.inboxLatest = null;
+    if (again) void this.processInbox(again);
+  }
+
+  /** Write every debounced document now and wait for the writes. */
+  private async flushPending(): Promise<void> {
+    for (let i = 0; i < 3 && (this.timers.size || this.inflight.size); i++) {
+      await Promise.all([...this.timers.keys()].map((k) => this.flush(k)));
+      if (this.inflight.size) await sleep(120);
+    }
   }
 
   private refreshState(): void {

@@ -327,6 +327,8 @@ export interface TodayFlatItem extends TodayItem {
 
 export interface TodayResponse {
   today: string;
+  /** 现在该做: open nodes flagged `focus` */
+  focus: TodayFlatItem[];
   overdue: TodayFlatItem[];
   dueToday: TodayFlatItem[];
   dueTomorrow: TodayFlatItem[];
@@ -338,12 +340,13 @@ export async function getToday(ctx: Ctx): Promise<TodayResponse> {
   const today = todayIso(ctx);
   const projects = await loadProjects(ctx.sql);
   const pending = await listChanges(ctx, { status: 'pending' });
-  const res: TodayResponse = { today, overdue: [], dueToday: [], dueTomorrow: [], nudgeDue: [], pending };
+  const res: TodayResponse = { today, focus: [], overdue: [], dueToday: [], dueTomorrow: [], nudgeDue: [], pending };
   for (const p of projects) {
     const store = await loadStore(ctx.sql, p.id);
     const derived = computeRollup(store);
     const view = computeToday(store, derived, pending.filter((c) => c.projectId === p.id), { today });
     const tag = (items: TodayItem[]): TodayFlatItem[] => items.map((i) => ({ ...i, projectId: p.id, projectName: p.name }));
+    res.focus.push(...tag(view.focus));
     res.overdue.push(...tag(view.overdue));
     res.dueToday.push(...tag(view.dueToday));
     res.dueTomorrow.push(...tag(view.dueTomorrow));

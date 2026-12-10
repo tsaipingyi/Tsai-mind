@@ -1,4 +1,4 @@
-import { daysBetween, offsetLabel, shortDate, toISODate } from '@tsai-mind/core';
+import { daysBetween, formatMetric, offsetLabel, shortDate, toISODate } from '@tsai-mind/core';
 import type { Contact, ISODate, NodeStatus, TNode } from '@tsai-mind/core';
 
 export const STATUS_LABEL: Record<NodeStatus, string> = {
@@ -41,14 +41,37 @@ export const FIELD_LABEL: Record<string, string> = {
   priority: '优先级',
   tags: '标签',
   side: '导图方向',
+  doneCriteria: '完成标准',
+  currentState: '现状',
+  currentStateAt: '现状时间',
+  focus: '现在该做',
+  standing: '常驻目标',
+  links: '成果物',
+  metrics: '指标',
   delete: '删除',
   status_done: '标记完成',
 };
+
+/** Is the href something a browser may open (the rest — local folders, drive paths — is shown as copyable text)? */
+export function isWebLink(href: string): boolean {
+  return /^https:\/\//i.test(href.trim());
+}
+
+/** "7 / 12 页" for a KPI; the target part is left out when there is none. */
+export function metricLabel(m: { value: number | null; target: number | null; unit: string | null }): string {
+  if (m.target == null) return formatMetric(m.value, m.unit);
+  return `${formatMetric(m.value, null)} / ${formatMetric(m.target, m.unit)}`;
+}
 
 /** `D-14` when the node's due date is pinned to a live anchor node, else null. */
 export function anchorTag(store: { live(id: string): TNode | undefined }, n: TNode): string | null {
   if (!n.anchorId || n.offsetDays == null || !store.live(n.anchorId)) return null;
   return offsetLabel(n.offsetDays);
+}
+
+/** "★ " / "∞ " before a title: 现在该做 (while still open) and 常驻目标. */
+export function nodeMarks(n: TNode, done = false): string {
+  return `${n.focus && !done ? '★ ' : ''}${n.standing ? '∞ ' : ''}`;
 }
 
 export function today(): ISODate {

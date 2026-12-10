@@ -3,7 +3,7 @@ import { isOverdue } from '@tsai-mind/core';
 import type { TNode } from '@tsai-mind/core';
 import { nodeMatches, useProject } from '../state/project';
 import { Avatar, ProgressRing, StatusPill } from '../components/ui';
-import { anchorTag, fmtRange, today } from '../lib/util';
+import { anchorTag, fmtRange, nodeMarks, today } from '../lib/util';
 import { TitleInput } from './TitleInput';
 
 interface Row {
@@ -109,6 +109,7 @@ export function OutlineView() {
                 />
               ) : (
                 <>
+                  {nodeMarks(n, status === 'done') ? <span className="marks">{nodeMarks(n, status === 'done')}</span> : null}
                   {n.kind === 'milestone' ? '◆ ' : ''}
                   {n.title || <span className="faint">（无标题）</span>}
                 </>

@@ -59,6 +59,7 @@ export function Layout() {
             今天
           </NavLink>
           <NavLink to="/projects">项目</NavLink>
+          <NavLink to="/library">资料库</NavLink>
           <NavLink to="/contacts">联系人</NavLink>
           <NavLink to="/settings">设置</NavLink>
         </nav>

@@ -491,3 +491,56 @@ describe('realtime', () => {
     expect(closed).toBe(true);
   });
 });
+
+describe('goal sheet fields', () => {
+  const post = (pid: string, ops: unknown[]) => s.api<OpsRes>('POST', `/api/projects/${pid}/ops`, { token, body: { ops } });
+  const reload = async (pid: string) => (await s.api<{ nodes: TNode[] }>('GET', `/api/projects/${pid}`, { token })).body.nodes;
+
+  it('stores 现状 / 完成标准 / flags / links / metrics in Postgres and undoes them', async () => {
+    const { project, nodes } = await createProject();
+    const pid = project.id;
+    const api = byTitle(nodes, '接口联调');
+    expect(api.focus).toBeUndefined();
+    const metrics = [{ id: 'm1', name: '联调通过的接口', unit: '个', target: 12, value: 5, updatedAt: '2026-12-01T00:00:00.000Z', history: [{ date: '2026-12-01', value: 5 }] }];
+    const links = [{ title: '接口文档', href: 'https://example.com/api-v2' }];
+    const r = await post(pid, [op(pid, { type: 'update_node', nodeId: api.id, patch: { currentState: '等后端 v2', doneCriteria: '12 个接口全部联调通过', focus: true, standing: false, links, metrics } })]);
+    expect(r.body.results[0]!.ok).toBe(true);
+    let after = byTitle(await reload(pid), '接口联调');
+    expect(after).toMatchObject({ currentState: '等后端 v2', doneCriteria: '12 个接口全部联调通过', focus: true, links, metrics });
+    expect(typeof after.currentStateAt).toBe('string');
+    expect(after.standing).toBeUndefined();
+
+    const today = await s.api<{ focus: { node: TNode }[] }>('GET', '/api/today', { token });
+    expect(today.body.focus.map((i) => i.node.id)).toEqual([api.id]);
+
+    const undo = await s.api('POST', `/api/ops/${r.body.results[0]!.serverSeq}/undo`, { token });
+    expect(undo.status).toBe(200);
+    after = byTitle(await reload(pid), '接口联调');
+    expect(after.currentState).toBeUndefined();
+    expect(after.focus).toBeUndefined();
+    expect(after.links).toBeUndefined();
+    expect(after.metrics).toBeUndefined();
+  });
+
+  it('applies sheet edits from Claude directly and rejects malformed ones', async () => {
+    const { project, nodes } = await createProject();
+    const pid = project.id;
+    const fe = byTitle(nodes, '前端页面');
+    const ok = await post(pid, [op(pid, { type: 'update_node', nodeId: fe.id, patch: { currentState: '已完成 7 页', focus: true } }, 'claude')]);
+    expect(ok.body.results[0]).toMatchObject({ ok: true });
+    expect(ok.body.results[0]!.changeIds ?? []).toHaveLength(0);
+    expect(byTitle(await reload(pid), '前端页面')).toMatchObject({ currentState: '已完成 7 页', focus: true });
+    const bad = await post(pid, [op(pid, { type: 'update_node', nodeId: fe.id, patch: { links: [{ title: 'x' }] } })]);
+    expect(bad.status === 400 || bad.body.results?.[0]?.ok === false).toBe(true);
+  });
+
+  it('a standing goal does not complete its parent', async () => {
+    const { project, nodes } = await createProject();
+    const pid = project.id;
+    const test = byTitle(nodes, '设计');
+    await post(pid, [op(pid, { type: 'update_node', nodeId: test.id, patch: { standing: true } })]);
+    const detail = await s.api<{ derived: Record<string, { status: string }>; nodes: TNode[] }>('GET', `/api/projects/${pid}`, { token });
+    expect(byTitle(detail.body.nodes, '设计').standing).toBe(true);
+    expect(detail.body.derived[test.id]!.status).not.toBe('done');
+  });
+});

@@ -3,13 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { TreeStore, addDays, computeRollup, daysBetween } from '@tsai-mind/core';
 import type { Contact } from '@tsai-mind/core';
 import { api, errorMessage } from '../../api/client';
-import { todaySections, type PendingChange, type TodayEntry, type TodayResponse } from '../../api/types';
+import { todayQuestions, todaySections, type PendingChange, type QuestionEntry, type TodayEntry, type TodayResponse } from '../../api/types';
 import { toast } from '../../state/toast';
 import { longDate, today } from '../../lib/util';
 import { shareOrCopy } from '../../lib/share';
 import { PROJECT_CHANGED_EVENT } from '../../lib/cloud';
 import { CloudStatusPill } from '../../components/Layout';
-import { Empty, LargeTitle, ListLabel, MoreRow, PendingCard, TaskRow, type TaskWhen } from '../../components/phone';
+import { Empty, FocusRow, LargeTitle, ListLabel, MoreRow, PendingCard, TaskRow, type TaskWhen } from '../../components/phone';
+import { QuestionCard } from '../../components/QuestionCard';
 
 /**
  * 今天 on the phone (design/mobile-v2/Main.dc.html): title + date, at most one pending card
@@ -21,6 +22,7 @@ export function PhoneTodayPage() {
   const [err, setErr] = useState<string | null>(null);
   const [week, setWeek] = useState<TodayEntry[]>([]);
   const [weekOpen, setWeekOpen] = useState(false);
+  const [allQuestions, setAllQuestions] = useState(false);
   const nav = useNavigate();
 
   const todayIso = data && typeof data.today === 'string' ? data.today : today();
@@ -89,6 +91,17 @@ export function PhoneTodayPage() {
     }
   };
 
+  const answer = async (q: QuestionEntry, text: string | null) => {
+    try {
+      if (text === null) await api.resolveComment(q.comment.id);
+      else await api.addComment(q.comment.nodeId, { body: text, replyTo: q.comment.id });
+      toast(text === null ? '已结掉' : '已回复', 'ok');
+      await load();
+    } catch (e) {
+      toast(`操作失败：${errorMessage(e)}`, 'error');
+    }
+  };
+
   const nudge = async (entry: TodayEntry) => {
     try {
       const r = await api.nudge(entry.node.id);
@@ -109,6 +122,8 @@ export function PhoneTodayPage() {
   const pending = data?.pending ?? [];
   const first = pending[0];
   const morePending = Math.max(0, pending.length - 1);
+  const questions = data ? todayQuestions(data).forOwner : [];
+  const shownQuestions = allQuestions ? questions : questions.slice(0, 1);
 
   return (
     <div className="ph-page ph-today" data-testid="phone-today">
@@ -132,6 +147,15 @@ export function PhoneTodayPage() {
         </div>
       )}
 
+      {questions.length > 0 ? (
+        <div className="ph-stack8" data-testid="phone-questions">
+          {shownQuestions.map((q) => (
+            <QuestionCard key={q.comment.id} q={q} phone onReply={(text) => answer(q, text)} onResolve={() => answer(q, null)} onOpen={() => nav(`/projects/${q.projectId}/node/${q.comment.nodeId}`)} />
+          ))}
+          {questions.length > 1 && !allQuestions ? <MoreRow text={`还有 ${questions.length - 1} 项等我回复`} onClick={() => setAllQuestions(true)} testId="more-questions" /> : null}
+        </div>
+      ) : null}
+
       {first || morePending > 0 ? (
         <div className="ph-stack8">
           {first ? (
@@ -142,6 +166,15 @@ export function PhoneTodayPage() {
       ) : null}
 
       {!data && !err ? <div className="ph-empty">加载中…</div> : null}
+      {sec && sec.focus.length > 0 ? (
+        <div data-testid="phone-focus">
+          <ListLabel text={`现在该做 · ${sec.focus.length}`} testId="focus-label" />
+          {sec.focus.map((e) => (
+            <FocusRow key={e.node.id} entry={e} onClick={() => open(e)} />
+          ))}
+        </div>
+      ) : null}
+
       {sec ? (
         <div>
           <ListLabel text={`要做的 · ${todo.length}`} testId="todo-label" />

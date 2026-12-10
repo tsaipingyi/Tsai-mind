@@ -4,12 +4,14 @@ import type { Contact } from '@tsai-mind/core';
 import { api, errorMessage } from '../api/client';
 import type { ContactNodeEntry } from '../api/types';
 import { Avatar, Dialog, ProgressRing, StatusPill } from '../components/ui';
-import { toast } from '../state/toast';
+import { confirmToast, toast } from '../state/toast';
 import { fmtRange, today } from '../lib/util';
 import { isOverdue } from '@tsai-mind/core';
 
-type Draft = { name: string; company: string; email: string; phone: string; notes: string };
-const emptyDraft: Draft = { name: '', company: '', email: '', phone: '', notes: '' };
+type Draft = { name: string; company: string; group: string; email: string; phone: string; notes: string };
+const emptyDraft: Draft = { name: '', company: '', group: '', email: '', phone: '', notes: '' };
+/** suggestions only: the group is free text */
+const GROUPS = ['客户', '代理商', '平台', '供应商', '同事'];
 
 export function ContactsPage() {
   const { id } = useParams();
@@ -56,6 +58,7 @@ export function ContactsPage() {
               <div className="title">
                 <span style={{ fontWeight: 500 }}>{c.name}</span>
                 {c.company && <span className="muted"> · {c.company}</span>}
+                {c.group && <span className="muted"> · {c.group}</span>}
               </div>
               <span className="muted" style={{ fontSize: 12 }}>
                 {[c.email, c.phone].filter(Boolean).join(' · ')}
@@ -161,7 +164,7 @@ function ContactDialog({
 }) {
   const [d, setD] = useState<Draft>(
     contact
-      ? { name: contact.name, company: contact.company ?? '', email: contact.email ?? '', phone: contact.phone ?? '', notes: contact.notes ?? '' }
+      ? { name: contact.name, company: contact.company ?? '', group: contact.group ?? '', email: contact.email ?? '', phone: contact.phone ?? '', notes: contact.notes ?? '' }
       : emptyDraft,
   );
   const [busy, setBusy] = useState(false);
@@ -174,6 +177,7 @@ function ContactDialog({
     const body = {
       name: d.name.trim(),
       company: d.company.trim() || null,
+      group: d.group.trim() || null,
       email: d.email.trim() || null,
       phone: d.phone.trim() || null,
       notes: d.notes.trim() || null,
@@ -191,7 +195,7 @@ function ContactDialog({
   };
 
   const remove = async () => {
-    if (!contact || !confirm(`删除联系人「${contact.name}」？他名下的任务会变成由你负责。`)) return;
+    if (!contact || !(await confirmToast(`删除联系人「${contact.name}」？他名下的任务会变成由你负责。`, '删除'))) return;
     try {
       await api.deleteContact(contact.id);
       toast('已删除');
@@ -208,10 +212,21 @@ function ContactDialog({
           <span>姓名</span>
           <input className="input" autoFocus value={d.name} onChange={upd('name')} />
         </label>
-        <label className="field">
-          <span>公司</span>
-          <input className="input" value={d.company} onChange={upd('company')} />
-        </label>
+        <div className="row" style={{ gap: 12 }}>
+          <label className="field" style={{ flex: 2 }}>
+            <span>公司</span>
+            <input className="input" value={d.company} onChange={upd('company')} />
+          </label>
+          <label className="field" style={{ flex: 1 }}>
+            <span>分组</span>
+            <input className="input" value={d.group} onChange={upd('group')} list="contact-groups" placeholder="客户 / 代理商…" />
+            <datalist id="contact-groups">
+              {GROUPS.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
+          </label>
+        </div>
         <div className="row" style={{ gap: 12 }}>
           <label className="field" style={{ flex: 1 }}>
             <span>邮箱</span>

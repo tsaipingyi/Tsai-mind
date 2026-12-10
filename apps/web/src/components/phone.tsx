@@ -212,6 +212,26 @@ export function TaskRow({ entry, contacts, when, onClick, onNudge }: { entry: To
   );
 }
 
+/** A row of 现在该做: ★ title, project / path, and the due date when there is one (red when overdue). */
+export function FocusRow({ entry, onClick }: { entry: TodayEntry; onClick: () => void }) {
+  const n = entry.node;
+  const due = entry.derived.dueDate;
+  const overdue = !!due && entry.daysOverdue > 0;
+  const where = [entry.projectName, ...entry.path.slice(1)].join(' / ');
+  return (
+    <div className="ph-task" data-testid={`focus-${n.id}`}>
+      <button type="button" className="ph-task-main" onClick={onClick}>
+        <span className="ph-task-title">
+          <span className="marks">★ </span>
+          {n.title || '（无标题）'}
+        </span>
+        <span className={`ph-task-sub${overdue ? ' red' : ''}`}>{overdue ? `${where} · 逾期 ${entry.daysOverdue} 天` : where}</span>
+      </button>
+      {due ? <span className={`ph-task-date mono${overdue ? ' red' : ''}`}>{fmtDate(due)}</span> : null}
+    </div>
+  );
+}
+
 /**
  * Bottom sheet (owner picker, chat history) or, with `full`, a full-screen sheet (新建项目).
  * Escape and the backdrop close it.

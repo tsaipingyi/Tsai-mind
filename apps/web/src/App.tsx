@@ -7,6 +7,7 @@ import { TodayPage } from './pages/Today';
 import { ProjectsPage } from './pages/Projects';
 import { ProjectEditorPage } from './pages/ProjectEditor';
 import { ContactsPage } from './pages/Contacts';
+import { LibraryPage } from './pages/Library';
 import { SettingsPage } from './pages/Settings';
 import { PrintPage } from './pages/Print';
 import { PhoneNodePage } from './pages/phone/Node';
@@ -122,6 +123,8 @@ export function App() {
           <Route path="/projects/:id" element={<ProjectEditorPage />} />
           <Route path="/projects/:id/node/:nodeId" element={<NodeRoute />} />
           <Route path="/claude" element={<ClaudeRoute />} />
+          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/library/:id" element={<LibraryPage />} />
           <Route path="/contacts" element={<ContactsPage />} />
           <Route path="/contacts/:id" element={<ContactsPage />} />
           <Route path="/settings" element={<SettingsPage />} />

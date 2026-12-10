@@ -13,7 +13,7 @@ import { useEditorShortcuts } from '../editor/useShortcuts';
 import { Avatar } from '../components/ui';
 import { exportOutline } from '../cloud';
 import { api, errorMessage } from '../api/client';
-import { toast } from '../state/toast';
+import { confirmToast, toast } from '../state/toast';
 import { copyText } from '../lib/util';
 import { isDemo } from '../demo/flag';
 import { useIsPhone } from '../lib/useIsPhone';
@@ -137,7 +137,13 @@ function DesktopProjectEditorPage() {
       if (!selected || selected.parentId === null) return;
       const st = useProject.getState();
       const kids = st.store.descendants(selected.id).length;
-      if (kids > 0 && !confirm(`删除「${selected.title || '（无标题）'}」及其 ${kids} 个子节点？`)) return;
+      if (kids > 0) {
+        const id = selected.id;
+        void confirmToast(`删除「${selected.title || '（无标题）'}」及其 ${kids} 个子节点？`, '删除').then((ok) => {
+          if (ok) useProject.getState().deleteNode(id);
+        });
+        return;
+      }
       st.deleteNode(selected.id);
     },
     nudge: async () => {

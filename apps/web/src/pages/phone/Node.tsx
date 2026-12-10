@@ -8,6 +8,7 @@ import { describeActivity, useNodeActivity } from '../../editor/activity';
 import { BackChevron, Chevron, Empty, MoreRow, PendingCard, PhoneBtn, PhoneStatusPill, Sheet, StatusDot } from '../../components/phone';
 import { anchorTag, contactName, daysAgo, fmtDate, relTime, today } from '../../lib/util';
 import { shareOrCopy } from '../../lib/share';
+import { CommentsBlock, FlagsRow, LibraryLinks, LinksBlock, MetricsBlock, SheetText } from '../../editor/SheetBlocks';
 
 /** The four statuses on the pill row; 等待中 lives under 更多. */
 const PILLS: NodeStatus[] = ['todo', 'in_progress', 'blocked', 'done'];
@@ -176,6 +177,7 @@ export function PhoneNodePage() {
         aria-label="标题"
         data-testid="node-title"
       />
+      <FlagsRow node={node} onPatch={(p) => updateNode(node.id, p)} phone />
 
       <div className="ph-stack8">
         <div className="ph-pills">
@@ -184,7 +186,10 @@ export function PhoneNodePage() {
           ))}
         </div>
         {hasKids ? <div className="ph-note">状态由子节点推导</div> : status === 'waiting' ? <div className="ph-note" style={{ color: 'var(--st-waiting)' }}>等待中 · 在「更多」里改</div> : null}
+        {node.standing ? <div className="ph-note">常驻目标：长期进行，不会完成</div> : null}
       </div>
+
+      <SheetText node={node} onPatch={(p) => updateNode(node.id, p)} phone />
 
       <div className="ph-card">
         <label className={`ph-card-row${derivedDates ? ' disabled' : ''}`} data-testid="due-row">
@@ -255,8 +260,13 @@ export function PhoneNodePage() {
         </div>
       ) : null}
 
+      <div className="ph-stack8">
+        <div className="ph-h4">评论</div>
+        <CommentsBlock node={node} phone />
+      </div>
+
       <div>
-        <MoreRow tall top text="更多：开始日、工时、依赖、说明、记录" expanded={more} onClick={() => setMore((v) => !v)} testId="more-toggle" />
+        <MoreRow tall top text="更多：开始日、工时、指标、成果物、依赖、说明、记录" expanded={more} onClick={() => setMore((v) => !v)} testId="more-toggle" />
         {more ? (
           <div className="ph-more-body" data-testid="more-body">
             <div className="ph-card">
@@ -306,6 +316,21 @@ export function PhoneNodePage() {
                 </div>
               </div>
             ) : null}
+
+            <div className="ph-stack8">
+              <div className="ph-h4">指标</div>
+              <MetricsBlock node={node} onPatch={(p) => updateNode(node.id, p)} phone />
+            </div>
+
+            <div className="ph-stack8">
+              <div className="ph-h4">成果物</div>
+              <LinksBlock node={node} onPatch={(p) => updateNode(node.id, p)} phone />
+            </div>
+
+            <div className="ph-stack8">
+              <div className="ph-h4">知识与纪要</div>
+              <LibraryLinks node={node} phone />
+            </div>
 
             <div className="ph-stack8">
               <div className="ph-h4">说明</div>

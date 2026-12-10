@@ -1,10 +1,41 @@
-import type { NewNodeInput, NodePatch, Op, TNode } from './types.js';
+import type { Metric, NewNodeInput, NodeLink, NodePatch, Op, TNode } from './types.js';
 import { PATCHABLE_FIELDS } from './types.js';
 import { compareRank } from './rank.js';
 import { addDays, daysBetween } from './dates.js';
 
 /** D-n can reach a decade either way; anything larger is a typo. */
 const MAX_OFFSET_DAYS = 3660;
+
+/** Limits that keep one project document small enough to store. */
+export const MAX_SHEET_TEXT = 8000;
+export const MAX_LINKS = 20;
+export const MAX_METRICS = 12;
+export const MAX_METRIC_HISTORY = 36;
+
+/**
+ * What an optional field reads as when a node does not carry it. An undo has to write the old value
+ * back explicitly (an `undefined` would vanish when the op is stored as JSON).
+ */
+const OPTIONAL_FIELD_DEFAULTS: Partial<Record<keyof NodePatch, unknown>> = {
+  side: null,
+  anchorId: null,
+  offsetDays: null,
+  doneCriteria: '',
+  currentState: '',
+  currentStateAt: null,
+  focus: false,
+  standing: false,
+  links: [],
+  metrics: [],
+};
+
+function cloneLinks(links: NodeLink[]): NodeLink[] {
+  return links.map((l) => ({ title: l.title, href: l.href }));
+}
+
+function cloneMetrics(metrics: Metric[]): Metric[] {
+  return metrics.map((m) => ({ ...m, history: (m.history ?? []).map((h) => ({ date: h.date, value: h.value })) }));
+}
 
 export type ApplyError = 'not_found' | 'version_conflict' | 'cycle' | 'invalid' | 'deleted';
 
@@ -13,7 +44,7 @@ export type ApplyResult =
   | { ok: false; error: ApplyError; message: string; current?: TNode };
 
 export function nodeDefaults(input: NewNodeInput, now: string): TNode {
-  return {
+  const n: TNode = {
     id: input.id,
     projectId: input.projectId,
     parentId: input.parentId,
@@ -40,6 +71,46 @@ export function nodeDefaults(input: NewNodeInput, now: string): TNode {
     updatedAt: now,
     deletedAt: null,
   };
+  // the goal-sheet fields stay absent until they hold something (keeps stored nodes small)
+  if (input.doneCriteria) n.doneCriteria = input.doneCriteria;
+  if (input.currentState) {
+    n.currentState = input.currentState;
+    n.currentStateAt = now;
+  }
+  if (input.focus) n.focus = true;
+  if (input.standing) n.standing = true;
+  if (input.links?.length) n.links = cloneLinks(input.links);
+  if (input.metrics?.length) n.metrics = cloneMetrics(input.metrics);
+  return n;
+}
+
+function validateLinks(links: unknown): string | null {
+  if (!Array.isArray(links)) return 'links must be an array';
+  if (links.length > MAX_LINKS) return `at most ${MAX_LINKS} links`;
+  for (const l of links as Partial<NodeLink>[]) {
+    if (!l || typeof l !== 'object' || typeof l.href !== 'string' || !l.href.trim()) return 'each link needs an href';
+    if (typeof l.title !== 'string') return 'each link needs a title (may be empty)';
+    if (l.href.length > 1000 || l.title.length > 200) return 'link is too long';
+  }
+  return null;
+}
+
+function validateMetrics(metrics: unknown): string | null {
+  if (!Array.isArray(metrics)) return 'metrics must be an array';
+  if (metrics.length > MAX_METRICS) return `at most ${MAX_METRICS} metrics`;
+  const numOrNull = (v: unknown) => v === null || (typeof v === 'number' && Number.isFinite(v));
+  const ids = new Set<string>();
+  for (const m of metrics as Partial<Metric>[]) {
+    if (!m || typeof m !== 'object' || typeof m.id !== 'string' || !m.id) return 'each metric needs an id';
+    if (ids.has(m.id)) return 'metric ids must be unique';
+    ids.add(m.id);
+    if (typeof m.name !== 'string' || !m.name.trim()) return 'each metric needs a name';
+    if (!numOrNull(m.target) || !numOrNull(m.value)) return 'metric target and value must be numbers or null';
+    if (m.unit !== null && typeof m.unit !== 'string') return 'metric unit must be a string or null';
+    if (!Array.isArray(m.history) || m.history.length > MAX_METRIC_HISTORY) return `metric history must be an array of at most ${MAX_METRIC_HISTORY} points`;
+    for (const h of m.history) if (!h || typeof h.date !== 'string' || typeof h.value !== 'number' || !Number.isFinite(h.value)) return 'metric history points need a date and a number';
+  }
+  return null;
 }
 
 export function validatePatch(patch: NodePatch): string | null {
@@ -53,6 +124,23 @@ export function validatePatch(patch: NodePatch): string | null {
   if (patch.side !== undefined && patch.side !== null && patch.side !== 'left' && patch.side !== 'right') return "side must be 'left', 'right' or null";
   if (patch.anchorId !== undefined && patch.anchorId !== null && (typeof patch.anchorId !== 'string' || !patch.anchorId))
     return 'anchorId must be a node id or null';
+  for (const k of ['doneCriteria', 'currentState'] as const) {
+    const v = patch[k];
+    if (v === undefined) continue;
+    if (typeof v !== 'string') return `${k} must be a string`;
+    if (v.length > MAX_SHEET_TEXT) return `${k} is too long (max ${MAX_SHEET_TEXT} characters)`;
+  }
+  if (patch.currentStateAt !== undefined && patch.currentStateAt !== null && typeof patch.currentStateAt !== 'string') return 'currentStateAt must be a timestamp or null';
+  if (patch.focus !== undefined && typeof patch.focus !== 'boolean') return 'focus must be true or false';
+  if (patch.standing !== undefined && typeof patch.standing !== 'boolean') return 'standing must be true or false';
+  if (patch.links !== undefined) {
+    const e = validateLinks(patch.links);
+    if (e) return e;
+  }
+  if (patch.metrics !== undefined) {
+    const e = validateMetrics(patch.metrics);
+    if (e) return e;
+  }
   if (
     patch.offsetDays !== undefined &&
     patch.offsetDays !== null &&
@@ -165,7 +253,11 @@ export class TreeStore {
         }
         const next: TNode = { ...n, ...op.patch, version: n.version + 1, updatedAt: now };
         if (op.patch.tags) next.tags = [...op.patch.tags];
+        if (op.patch.links) next.links = cloneLinks(op.patch.links);
+        if (op.patch.metrics) next.metrics = cloneMetrics(op.patch.metrics);
         if (op.patch.status === 'done' && n.status !== 'done') next.progress = 100;
+        // 现状 carries the time it was written, unless the op restores an older one (undo)
+        if (op.patch.currentState !== undefined && op.patch.currentStateAt === undefined && op.patch.currentState !== (n.currentState ?? '')) next.currentStateAt = now;
         this.settleAnchoring(next, op.patch);
         this.nodes.set(n.id, next);
         const changed = [next];
@@ -314,9 +406,11 @@ export class TreeStore {
         if (!n) return null;
         const patch: NodePatch = {};
         for (const k of Object.keys(op.patch) as (keyof NodePatch)[]) {
-          (patch as Record<string, unknown>)[k] = n[k];
+          const cur = n[k];
+          (patch as Record<string, unknown>)[k] = cur === undefined ? OPTIONAL_FIELD_DEFAULTS[k] : cur;
         }
         if (op.patch.status === 'done' && n.status !== 'done') patch.progress = n.progress;
+        if (op.patch.currentState !== undefined) patch.currentStateAt = n.currentStateAt ?? null;
         // pinning / changing D-n can move the node's own dates; put them back too
         if (op.patch.anchorId !== undefined || op.patch.offsetDays !== undefined) {
           patch.anchorId = n.anchorId ?? null;

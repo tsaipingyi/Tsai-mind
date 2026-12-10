@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from 'react';
 import type { TNode } from '@tsai-mind/core';
 import { useProject } from '../state/project';
 import { PendingDot, StatusDot } from '../components/phone';
-import { fmtDate, today } from '../lib/util';
+import { fmtDate, nodeMarks, today } from '../lib/util';
 
 interface Row {
   node: TNode;
@@ -69,6 +69,7 @@ export function PhoneOutline({ onOpen, footer }: { onOpen: (id: string) => void;
             >
               <StatusDot status={status} />
               <span className={`ph-row-title${hasKids ? ' parent' : ''}${done ? ' done' : ''}`}>
+                {nodeMarks(n, done) ? <span className="marks">{nodeMarks(n, done)}</span> : null}
                 {n.kind === 'milestone' ? '◆ ' : ''}
                 {n.title || '（无标题）'}
               </span>

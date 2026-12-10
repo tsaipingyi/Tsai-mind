@@ -153,3 +153,39 @@
 - 速率限制：每令牌每分钟 120 次读、30 次写；`apply_plan_batch` 单次最多 500 个节点。
 - `replace` 模式的草案在预览页里用红色列出会删除的节点，应用前必须勾选「我知道这会删除 n 个节点」。
 - 工具描述里不放任何指令性文字，只描述参数和行为。
+
+## 8. 云端版的补充：目标卡、评论、资料库、投递箱
+
+云端版（claude.ai Artifact）里，页面内置的 Claude 多了这些工具（服务器版的 MCP 目前只在 `update_node` / `create_node` 上多了 `done_criteria`、`current_state`、`focus`、`standing` 四个字段）：
+
+| 工具 | 参数 | 行为 |
+|---|---|---|
+| `get_context` | `node_id` | 一次读全：上级目标链（含完成标准、现状）、本节点的目标卡、子节点、依赖、评论（未结的在前）、归在它名下的知识和纪要。开工前先调它，能读到的不问人 |
+| `add_comment` | `node_id`, `body`, `needs_reply?`, `reply_to?` | 留评论。`needs_reply` 表示在等主人回答，会出现在「等我回复」；`reply_to` 回复某条评论（回复主人交办的事会把它结掉） |
+| `set_metric` | `node_id`, `name`, `value?`, `unit?`, `target?`, `date?` | 记一次指标值（按名字找，没有就建）。直接生效 |
+| `add_link` | `node_id`, `href`, `title?` | 登记成果物或工作文件夹。直接生效 |
+| `search_library` | `query?`, `type?`, `limit?` | 搜知识和纪要 |
+| `save_library_entry` | `type`, `title`, `body?`, `date?`, `tags?`, `people?`, `node_id?`, `id?` | 新建或更新一条知识 / 纪要 |
+
+`today` 的返回多了 `focus`（现在该做）、`waitingForOwner`、`waitingForClaude`。大纲里标题前的 `★` 是现在该做、`∞` 是常驻目标；交回的大纲里带这两个记号会设上标记，不带不会清掉。查看器限制一次能带的工具数时，按 `apps/web/src/cloud/tools.ts` 里的优先级保留前面的。
+
+**页面外的 Claude 会话**（Claude Code、定时任务、claude.ai 对话）不经过这些工具，而是读写数据库里的文档：
+
+- 读：`digest/now`、`digest/<projectId>`、`library/*`（见 DESIGN.md 13.4）。
+- 写任务和目标：新建 `inbox/<id>`：
+
+```json
+{ "id": "req-1", "from": "claude", "note": "晨间整理", "createdAt": "…", "updatedAt": "…",
+  "ops": [
+    { "op": "create_node", "projectId": "…", "title": "续签 SSO 证书", "dueDate": "2026-12-13", "focus": true, "ref": "sso" },
+    { "op": "comment", "nodeId": "$sso", "body": "续一年还是三年？", "needsReply": true },
+    { "op": "update_node", "nodeId": "…", "patch": { "currentState": "已收到第一家报价", "progress": 50 } },
+    { "op": "metric", "nodeId": "…", "name": "报价数", "value": 2 },
+    { "op": "link", "nodeId": "…", "title": "报价对比表", "href": "https://…" },
+    { "op": "reply", "commentId": "…", "body": "拆好了" }
+  ] }
+```
+
+  op 还有 `move_node`、`delete_node`、`resolve`、`create_project`；一份请求最多 100 条。页面执行后把 `status`（applied / partial / failed）和逐条的 `results`（applied / pending / error）写回同一份文档。定义在 `packages/core/src/inbox.ts`。
+- 写知识和纪要：直接写 `library/<id>`（一条记录就是一份扁平的文档，字段见 `LibraryEntry`）。
+- 能把整份项目文档存成文件的会话，也可以用 `scripts/cloud-edit.mjs`（同样的 ops 格式，直接生效）和 `scripts/cloud-apply.mjs`（大纲），流程见 `.claude/skills/tsai-mind/SKILL.md`。

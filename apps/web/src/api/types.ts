@@ -1,4 +1,4 @@
-import type { Change, Contact, Dependency, Derived, KeyField, Op, Project, TNode } from '@tsai-mind/core';
+import type { Change, Contact, Dependency, Derived, KeyField, LibraryEntry, Metric, NodeComment, Op, Project, TNode } from '@tsai-mind/core';
 
 export interface NotificationToggles {
   dueSoon?: boolean;
@@ -107,6 +107,8 @@ export interface ProjectDetail {
   serverSeq: number;
   criticalPath?: string[];
   slips?: Slip[];
+  /** comments on this project's nodes (the cloud / demo server sends them; absent on older servers) */
+  comments?: NodeComment[];
 }
 
 export interface CreateProjectResponse {
@@ -156,21 +158,56 @@ export interface TodayEntry {
 
 export type PendingChange = Change & { nodeTitle: string; projectId: string; projectName: string };
 
+/** A comment with the node / project it sits on (今天 and the inbox lists). */
+export interface QuestionEntry {
+  comment: NodeComment;
+  nodeTitle: string;
+  path: string[];
+  projectId: string;
+  projectName: string;
+}
+
 export interface TodaySections {
+  /** 现在该做 — absent on servers that do not know the flag */
+  focus: TodayEntry[];
   overdue: TodayEntry[];
   dueToday: TodayEntry[];
   dueTomorrow: TodayEntry[];
   nudgeDue: TodayEntry[];
 }
 
+/** Open comment threads: `forOwner` = Claude asked and waits for the owner; `forClaude` = the owner handed something to Claude. */
+export interface TodayQuestions {
+  forOwner: QuestionEntry[];
+  forClaude: QuestionEntry[];
+}
+
 /** The server returns the sections flat next to `today: <ISO date>`; an earlier contract nested them under `today`. Both are accepted. */
-export type TodayResponse = (TodaySections & { today: string; pending: PendingChange[] }) | { today: TodaySections; pending: PendingChange[] };
+export type TodayResponse =
+  | (Omit<TodaySections, 'focus'> & { focus?: TodayEntry[]; today: string; pending: PendingChange[]; questions?: TodayQuestions })
+  | { today: TodaySections; pending: PendingChange[]; questions?: TodayQuestions };
 
 export function todaySections(r: TodayResponse): TodaySections {
-  if (typeof r.today === 'object' && r.today !== null) return r.today;
-  const flat = r as TodaySections;
-  return { overdue: flat.overdue ?? [], dueToday: flat.dueToday ?? [], dueTomorrow: flat.dueTomorrow ?? [], nudgeDue: flat.nudgeDue ?? [] };
+  if (typeof r.today === 'object' && r.today !== null) return { ...r.today, focus: r.today.focus ?? [] };
+  const flat = r as Partial<TodaySections>;
+  return { focus: flat.focus ?? [], overdue: flat.overdue ?? [], dueToday: flat.dueToday ?? [], dueTomorrow: flat.dueTomorrow ?? [], nudgeDue: flat.nudgeDue ?? [] };
 }
+
+export function todayQuestions(r: TodayResponse): TodayQuestions {
+  return { forOwner: r.questions?.forOwner ?? [], forClaude: r.questions?.forClaude ?? [] };
+}
+
+/** One KPI with the node it is tracked on (资料库 → 指标). */
+export interface MetricRow {
+  metric: Metric;
+  nodeId: string;
+  nodeTitle: string;
+  path: string[];
+  projectId: string;
+  projectName: string;
+}
+
+export type { LibraryEntry, NodeComment };
 
 export interface ContactNodeEntry {
   node: TNode;

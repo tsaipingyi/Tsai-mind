@@ -4,8 +4,8 @@
  * 'claude', so key-field edits become pending changes exactly like the real server's. Results are
  * kept compact (node lists trimmed to id/title/owner/dates/status, ≤ ~4 KB).
  */
-import { computeRollup, rankBetween } from '@tsai-mind/core';
-import type { Derived, NodePatch, Op, PlanMode, TNode } from '@tsai-mind/core';
+import { LIBRARY_TYPES, MAX_LINKS, computeRollup, normalizeNodePatch, rankBetween, recordMetric } from '@tsai-mind/core';
+import type { Derived, LibraryType, Op, PlanMode, TNode } from '@tsai-mind/core';
 import type { DemoServer, ProjectState } from '../demo/mockApi';
 import { newId } from '../demo/mockApi';
 import type { SampleTool } from './types';
@@ -17,23 +17,6 @@ const MAX_TREE = 8192;
 
 const isoDate = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: 'YYYY-MM-DD' };
 const statusEnum = ['todo', 'in_progress', 'blocked', 'waiting', 'done'];
-
-const SNAKE_TO_CAMEL: Record<string, keyof NodePatch> = {
-  due_date: 'dueDate',
-  start_date: 'startDate',
-  owner_id: 'ownerId',
-  estimate_hours: 'estimateHours',
-  progress_mode: 'progressMode',
-  date_mode: 'dateMode',
-  anchor_id: 'anchorId',
-  offset_days: 'offsetDays',
-};
-
-function normalizePatch(patch: Record<string, unknown>): NodePatch {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(patch)) out[SNAKE_TO_CAMEL[k] ?? k] = v;
-  return out as NodePatch;
-}
 
 const str = (v: unknown): string => (v === undefined || v === null ? '' : String(v));
 const optStr = (v: unknown): string | undefined => (v === undefined || v === null || v === '' ? undefined : String(v));
@@ -51,6 +34,19 @@ function trimNode(n: TNode, d?: Derived) {
     status: d ? d.status : n.status,
     progress: d ? d.progress : n.progress,
     version: n.version,
+    ...(n.focus ? { focus: true } : {}),
+    ...(n.standing ? { standing: true } : {}),
+  };
+}
+
+/** The goal-sheet part of a node, only the fields that hold something. */
+function sheetOf(n: TNode) {
+  return {
+    ...(n.description?.trim() ? { description: cutText(n.description, 1200) } : {}),
+    ...(n.doneCriteria?.trim() ? { doneCriteria: n.doneCriteria } : {}),
+    ...(n.currentState?.trim() ? { currentState: n.currentState, currentStateAt: n.currentStateAt ?? null } : {}),
+    ...(n.links?.length ? { links: n.links } : {}),
+    ...(n.metrics?.length ? { metrics: n.metrics.map((m) => ({ id: m.id, name: m.name, value: m.value, target: m.target, unit: m.unit, updatedAt: m.updatedAt })) } : {}),
   };
 }
 
@@ -96,7 +92,45 @@ export function limitOutlineDepth(outline: string, depth?: number): string {
     .join('\n');
 }
 
+/**
+ * Most important first: when the viewer allows fewer tools than there are, the tail is what goes.
+ * A tool missing from the list sorts last.
+ */
+const TOOL_PRIORITY = [
+  'list_projects',
+  'get_tree',
+  'get_context',
+  'search_nodes',
+  'today',
+  'create_node',
+  'update_node',
+  'move_node',
+  'delete_node',
+  'draft_plan',
+  'add_comment',
+  'search_library',
+  'save_library_entry',
+  'set_metric',
+  'list_contacts',
+  'list_pending_changes',
+  'create_project',
+  'get_node',
+  'set_owner',
+  'add_link',
+  'add_dependency',
+  'create_contact',
+  'nudge',
+];
+
 export function buildTools(server: DemoServer, observe: ToolObserver): SampleTool[] {
+  const rank = (name: string) => {
+    const i = TOOL_PRIORITY.indexOf(name);
+    return i < 0 ? TOOL_PRIORITY.length : i;
+  };
+  return allTools(server, observe).sort((a, b) => rank(a.name) - rank(b.name));
+}
+
+function allTools(server: DemoServer, observe: ToolObserver): SampleTool[] {
   const claudeOp = (projectId: string): Pick<Op, 'opId' | 'clientId' | 'projectId' | 'actor' | 'at'> => ({
     opId: newId(),
     clientId: 'claude',
@@ -166,7 +200,7 @@ export function buildTools(server: DemoServer, observe: ToolObserver): SampleToo
     ),
     def(
       'get_tree',
-      'Return a whole project tree. format "outline" gives an indented Markdown outline (each line: title [id] @owner dates status progress%); "json" gives nodes with derived rollup values. depth limits levels (1 = root only).',
+      'Return a whole project tree. format "outline" gives an indented Markdown outline (each line: [★] [∞] title [id] @owner dates status progress%; ★ = 现在该做, ∞ = 常驻目标); "json" gives nodes with derived rollup values. depth limits levels (1 = root only).',
       { type: 'object', properties: { project_id: { type: 'string' }, depth: { type: 'integer', minimum: 1 }, format: { type: 'string', enum: ['outline', 'json'] } }, required: ['project_id'] },
       (a) => {
         const ps = server.proj(str(a.project_id));
@@ -197,7 +231,37 @@ export function buildTools(server: DemoServer, observe: ToolObserver): SampleToo
             .filter((x) => x.nodeId === node.id)
             .slice(-5)
             .map((x) => ({ kind: x.kind, actor: x.actor, at: x.createdAt })),
+          comments: server.commentsOf(node.id).slice(-8),
         };
+      },
+    ),
+    def(
+      'get_context',
+      "Everything needed before working on a node: its ancestors (root first) with their 完成标准 / 现状, the node's own sheet (description, done criteria, current state, links, metrics), its children, its comments (open questions first) and the knowledge / minutes filed under it. Call this before asking the owner for background.",
+      { type: 'object', properties: { node_id: { type: 'string' } }, required: ['node_id'] },
+      (a) => {
+        const { ps, node } = server.locate(str(a.node_id));
+        const derived = computeRollup(ps.store);
+        const comments = server.commentsOf(node.id);
+        const open = comments.filter((c) => c.needsReply && !c.resolvedAt);
+        return compact(
+          {
+            project: { id: ps.project.id, name: ps.project.name },
+            ancestors: ps.store
+              .ancestors(node.id)
+              .reverse()
+              .map((n) => ({ id: n.id, title: n.title, ...sheetOf({ ...n, description: '' }) })),
+            node: { ...trimNode(node, derived.get(node.id)), ...sheetOf(node) },
+            children: ps.store.children(node.id).map((c) => ({ ...trimNode(c, derived.get(c.id)), ...(c.currentState?.trim() ? { currentState: cutText(c.currentState, 200) } : {}) })),
+            dependsOn: ps.deps.filter((d) => d.toNode === node.id).map((d) => ({ id: d.fromNode, title: ps.store.get(d.fromNode)?.title ?? '' })),
+            blocks: ps.deps.filter((d) => d.fromNode === node.id).map((d) => ({ id: d.toNode, title: ps.store.get(d.toNode)?.title ?? '' })),
+            pendingChanges: server.pendingChanges(ps.project.id).filter((c) => c.nodeId === node.id).map((c) => ({ id: c.id, field: c.field, oldValue: c.oldValue, newValue: c.newValue, reason: c.reason })),
+            openQuestions: open,
+            recentComments: comments.filter((c) => !open.includes(c)).slice(-6),
+            library: server.listLibrary({ nodeId: node.id }).slice(0, 8).map((e) => ({ id: e.id, type: e.type, title: e.title, date: e.date, body: cutText(e.body, 400) })),
+          },
+          MAX_TREE,
+        );
       },
     ),
     def(
@@ -241,11 +305,15 @@ export function buildTools(server: DemoServer, observe: ToolObserver): SampleToo
         return rows;
       },
     ),
-    def('today', 'Overdue, due today, due tomorrow, pending changes and nodes that should be nudged, across all projects.', undefined, () => {
+    def('today', '现在该做 (focus), open comment threads (waitingForOwner = questions Claude asked; waitingForClaude = things the owner handed to Claude), overdue, due today, due tomorrow, pending changes and nodes that should be nudged, across all projects.', undefined, () => {
       const t = server.today();
       const flat = (items: typeof t.overdue) => items.slice(0, 15).map((i) => ({ ...trimNode(i.node, i.derived), projectName: i.projectName, daysOverdue: i.daysOverdue }));
+      const q = (items: typeof t.questions.forOwner) => items.slice(0, 10).map((x) => ({ commentId: x.comment.id, nodeId: x.comment.nodeId, nodeTitle: x.nodeTitle, projectName: x.projectName, body: cutText(x.comment.body, 300), at: x.comment.createdAt }));
       return {
         today: t.today,
+        focus: flat(t.focus),
+        waitingForOwner: q(t.questions.forOwner),
+        waitingForClaude: q(t.questions.forClaude),
         overdue: flat(t.overdue),
         dueToday: flat(t.dueToday),
         dueTomorrow: flat(t.dueTomorrow),
@@ -287,6 +355,10 @@ export function buildTools(server: DemoServer, observe: ToolObserver): SampleToo
           estimate_hours: { type: ['number', 'null'] },
           priority: { type: 'integer', minimum: 1, maximum: 4 },
           description: { type: 'string' },
+          done_criteria: { type: 'string', description: '完成标准: what must be true for this to count as done' },
+          current_state: { type: 'string', description: '现状: where things stand now' },
+          focus: { type: 'boolean', description: '现在该做: show it at the top of 今天' },
+          standing: { type: 'boolean', description: '常驻目标: an ongoing responsibility that never completes (a home for recurring / automated tasks)' },
           after_id: { type: 'string' },
         },
         required: ['parent_id', 'title'],
@@ -313,6 +385,10 @@ export function buildTools(server: DemoServer, observe: ToolObserver): SampleToo
             estimateHours: optNum(a.estimate_hours) ?? null,
             priority: priority && priority >= 1 && priority <= 4 ? (priority as 1 | 2 | 3 | 4) : 3,
             description: optStr(a.description) ?? '',
+            ...(optStr(a.done_criteria) ? { doneCriteria: str(a.done_criteria) } : {}),
+            ...(optStr(a.current_state) ? { currentState: str(a.current_state) } : {}),
+            ...(a.focus === true ? { focus: true } : {}),
+            ...(a.standing === true ? { standing: true } : {}),
           },
         };
         return singleOp(ps, op);
@@ -342,6 +418,10 @@ export function buildTools(server: DemoServer, observe: ToolObserver): SampleToo
               estimate_hours: { type: ['number', 'null'] },
               priority: { type: 'integer', minimum: 1, maximum: 4 },
               tags: { type: 'array', items: { type: 'string' } },
+              done_criteria: { type: 'string', description: '完成标准' },
+              current_state: { type: 'string', description: '现状: rewrite it whenever the situation changes; the time is recorded automatically' },
+              focus: { type: 'boolean', description: '现在该做' },
+              standing: { type: 'boolean', description: '常驻目标' },
               anchor_id: {
                 type: ['string', 'null'],
                 description: "relative scheduling: node whose due date this one follows (e.g. a launch milestone); moving that date moves this node too. null = fixed dates",
@@ -360,7 +440,7 @@ export function buildTools(server: DemoServer, observe: ToolObserver): SampleToo
       },
       (a) => {
         const { ps, node } = server.locate(str(a.node_id));
-        const patch = normalizePatch((a.patch ?? {}) as Record<string, unknown>);
+        const patch = normalizeNodePatch((a.patch ?? {}) as Record<string, unknown>);
         if (Object.keys(patch).length === 0) throw new Error('invalid: patch is empty');
         return singleOp(ps, { ...claudeOp(ps.project.id), type: 'update_node', nodeId: node.id, patch, baseVersion: versionOf(node, a.version) }, optStr(a.reason));
       },
@@ -412,6 +492,64 @@ export function buildTools(server: DemoServer, observe: ToolObserver): SampleToo
       (a) => {
         const r = server.nudge(str(a.node_id), optStr(a.template), 'claude');
         return { text: r.text, node: trimNode(r.node) };
+      },
+    ),
+    def(
+      'add_comment',
+      "Leave a comment on a node. needs_reply true = a question for the owner: it shows under 等我回复 until answered. reply_to = the id of a comment being answered (answering something the owner handed to Claude closes it).",
+      { type: 'object', properties: { node_id: { type: 'string' }, body: { type: 'string' }, needs_reply: { type: 'boolean' }, reply_to: { type: 'string' } }, required: ['node_id', 'body'] },
+      (a) => server.comment(str(a.node_id), { body: str(a.body), needsReply: a.needs_reply === true, replyTo: optStr(a.reply_to) ?? null }, 'claude'),
+    ),
+    def(
+      'save_library_entry',
+      'Create or update an entry in the library. type "knowledge" = a confirmed conclusion or way of doing things; "minutes" = meeting minutes (date = the meeting day, people = attendees). Give id to update an existing entry. node_id links it to a goal.',
+      {
+        type: 'object',
+        properties: { id: { type: 'string' }, type: { type: 'string', enum: [...LIBRARY_TYPES] }, title: { type: 'string' }, body: { type: 'string' }, date: { ...isoDate, type: ['string', 'null'] }, tags: { type: 'array', items: { type: 'string' } }, people: { type: 'string' }, node_id: { type: ['string', 'null'] } },
+        required: ['type', 'title'],
+      },
+      (a) => {
+        const e = server.saveLibraryEntry({ ...(optStr(a.id) ? { id: str(a.id) } : {}), type: str(a.type) as LibraryType, title: str(a.title), ...(a.body !== undefined ? { body: str(a.body) } : {}), ...(a.date !== undefined ? { date: optStr(a.date) ?? null } : {}), ...(Array.isArray(a.tags) ? { tags: a.tags.map(String) } : {}), ...(a.people !== undefined ? { people: str(a.people) } : {}), ...(a.node_id !== undefined ? { nodeId: optStr(a.node_id) ?? null } : {}) }, 'claude');
+        return { id: e.id, type: e.type, title: e.title, date: e.date, nodeId: e.nodeId };
+      },
+    ),
+    def(
+      'search_library',
+      'Search the library (confirmed knowledge and meeting minutes) by a substring of title, body, tags or attendees. type narrows to "knowledge" or "minutes".',
+      { type: 'object', properties: { query: { type: 'string' }, type: { type: 'string', enum: [...LIBRARY_TYPES] }, limit: { type: 'integer', minimum: 1, maximum: 20 } } },
+      (a) =>
+        server
+          .listLibrary({ q: optStr(a.query), type: optStr(a.type) as LibraryType | undefined })
+          .slice(0, Math.min(optNum(a.limit) ?? 8, 20))
+          .map((e) => ({ id: e.id, type: e.type, title: e.title, date: e.date, tags: e.tags, people: e.people, nodeId: e.nodeId, body: cutText(e.body, 600) })),
+    ),
+    def(
+      'set_metric',
+      "Record a KPI value on a node (found by name, created when missing; one point per day is kept). unit and target are optional. Applies immediately.",
+      { type: 'object', properties: { node_id: { type: 'string' }, name: { type: 'string' }, value: { type: ['number', 'null'] }, unit: { type: ['string', 'null'] }, target: { type: ['number', 'null'] }, date: isoDate }, required: ['node_id', 'name'] },
+      (a) => {
+        const { ps, node } = server.locate(str(a.node_id));
+        const now = new Date();
+        const metrics = recordMetric(node.metrics, { name: str(a.name), ...(a.value !== undefined ? { value: a.value === null ? null : Number(a.value) } : {}), ...(a.unit !== undefined ? { unit: a.unit === null ? null : str(a.unit) } : {}), ...(a.target !== undefined ? { target: a.target === null ? null : Number(a.target) } : {}), ...(optStr(a.date) ? { date: str(a.date) } : {}) }, { now: now.toISOString(), today: server.today().today, newId });
+        return singleOp(ps, { ...claudeOp(ps.project.id), type: 'update_node', nodeId: node.id, patch: { metrics } });
+      },
+    ),
+    def(
+      'add_link',
+      'Register a deliverable or the place where the work lives on a node: an https URL or a local folder / file path. An existing link with the same href gets the new title.',
+      { type: 'object', properties: { node_id: { type: 'string' }, title: { type: 'string' }, href: { type: 'string' } }, required: ['node_id', 'href'] },
+      (a) => {
+        const { ps, node } = server.locate(str(a.node_id));
+        const href = str(a.href).trim();
+        if (!href) throw new Error('invalid: href is required');
+        const links = [...(node.links ?? [])];
+        const i = links.findIndex((l) => l.href === href);
+        if (i >= 0) links[i] = { title: optStr(a.title) ?? links[i]!.title, href };
+        else {
+          if (links.length >= MAX_LINKS) throw new Error(`invalid: at most ${MAX_LINKS} links on one node`);
+          links.push({ title: optStr(a.title) ?? '', href });
+        }
+        return singleOp(ps, { ...claudeOp(ps.project.id), type: 'update_node', nodeId: node.id, patch: { links } });
       },
     ),
     def(

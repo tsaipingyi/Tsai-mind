@@ -1,4 +1,4 @@
-import type { Change, Contact, Op } from '@tsai-mind/core';
+import type { Change, Contact, LibraryEntry, LibraryType, NodeComment, Op } from '@tsai-mind/core';
 import type {
   Activity,
   AssistantEvent,
@@ -7,6 +7,7 @@ import type {
   AssistantStatus,
   ContactNodeEntry,
   MePatch,
+  MetricRow,
   TokenSummary,
   CreateProjectResponse,
   MeResponse,
@@ -131,6 +132,25 @@ export const api = {
   createSession: (body: { projectId?: string; title?: string }) => request<AssistantSession | { session: AssistantSession }>('POST', '/api/assistant/sessions', body),
   getSession: (id: string) => request<{ session: AssistantSession; messages: AssistantMessage[] }>('GET', `/api/assistant/sessions/${id}`),
   deleteSession: (id: string) => request<unknown>('DELETE', `/api/assistant/sessions/${id}`),
+
+  // comments (the two-way inbox between the owner and Claude)
+  addComment: (nodeId: string, body: { body: string; needsReply?: boolean; replyTo?: string | null }) => request<NodeComment>('POST', `/api/nodes/${nodeId}/comments`, body),
+  resolveComment: (id: string) => request<NodeComment>('POST', `/api/comments/${id}/resolve`),
+  deleteComment: (id: string) => request<unknown>('DELETE', `/api/comments/${id}`),
+
+  // library: knowledge and minutes
+  listLibrary: (params: { type?: LibraryType; q?: string; nodeId?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (params.type) q.set('type', params.type);
+    if (params.q) q.set('q', params.q);
+    if (params.nodeId) q.set('nodeId', params.nodeId);
+    const qs = q.toString();
+    return request<LibraryEntry[]>('GET', `/api/library${qs ? `?${qs}` : ''}`);
+  },
+  createLibraryEntry: (body: Partial<LibraryEntry> & { type: LibraryType; title: string }) => request<LibraryEntry>('POST', '/api/library', body),
+  patchLibraryEntry: (id: string, body: Partial<LibraryEntry>) => request<LibraryEntry>('PATCH', `/api/library/${id}`, body),
+  deleteLibraryEntry: (id: string) => request<unknown>('DELETE', `/api/library/${id}`),
+  listMetrics: () => request<MetricRow[]>('GET', '/api/metrics'),
 
   getBatch: (id: string) => request<PlanBatch>('GET', `/api/plan-batches/${id}`),
   listDraftBatches: (projectId: string) => request<PlanBatch[]>('GET', `/api/projects/${projectId}/plan-batches?status=draft`),

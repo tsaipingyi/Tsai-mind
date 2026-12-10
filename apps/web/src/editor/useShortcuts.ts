@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { TNode, TreeStore } from '@tsai-mind/core';
 import { useProject } from '../state/project';
+import { confirmToast } from '../state/toast';
 import { isTypingTarget } from '../lib/util';
 import { rootSides, type Side } from './layout';
 
@@ -85,7 +86,13 @@ export function useEditorShortcuts(h: ShortcutHandlers) {
           e.preventDefault();
           if (sel.parentId === null) return;
           const kids = st.store.descendants(sel.id).length;
-          if (kids > 0 && !confirm(`删除「${sel.title || '（无标题）'}」及其 ${kids} 个子节点？`)) return;
+          if (kids > 0) {
+            // in-page confirm: the artifact frame refuses window.confirm()
+            void confirmToast(`删除「${sel.title || '（无标题）'}」及其 ${kids} 个子节点？`, '删除').then((ok) => {
+              if (ok) useProject.getState().deleteNode(sel.id);
+            });
+            return;
+          }
           st.deleteNode(sel.id);
           return;
         }

@@ -29,6 +29,16 @@ export function ProjectsIcon({ color, size }: { color?: string; size?: number })
   );
 }
 
+/** 资料: a stack of pages. */
+export function LibraryIcon({ color, size }: { color?: string; size?: number }) {
+  return (
+    <Base color={color} size={size}>
+      <path d="M5 4h10a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z" />
+      <path d="M17 8h2v10a2 2 0 0 1-2 2M9 9h4M9 13h4" />
+    </Base>
+  );
+}
+
 export function ClaudeIcon({ color, size }: { color?: string; size?: number }) {
   return (
     <Base color={color} size={size}>

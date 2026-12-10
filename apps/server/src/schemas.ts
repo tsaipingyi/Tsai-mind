@@ -10,6 +10,28 @@ export const actor = z.enum(['user', 'claude', 'system']);
 /** D-n: whole days before the anchor's due date (negative = after). */
 export const offsetDays = z.number().int().min(-3660).max(3660);
 
+const nodeLink = z.object({ title: z.string().max(200), href: z.string().min(1).max(1000) }).strict();
+const metric = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    unit: z.string().nullable(),
+    target: z.number().finite().nullable(),
+    value: z.number().finite().nullable(),
+    updatedAt: z.string().nullable(),
+    history: z.array(z.object({ date: isoDate, value: z.number().finite() })),
+  })
+  .strict();
+/** the goal sheet; sizes are checked once more by core's validatePatch */
+const sheetFields = {
+  doneCriteria: z.string(),
+  currentState: z.string(),
+  focus: z.boolean(),
+  standing: z.boolean(),
+  links: z.array(nodeLink),
+  metrics: z.array(metric),
+};
+
 export const nodePatch = z
   .object({
     title: z.string(),
@@ -29,6 +51,8 @@ export const nodePatch = z
     side: z.enum(['left', 'right']).nullable(),
     anchorId: uuid.nullable(),
     offsetDays: offsetDays.nullable(),
+    ...sheetFields,
+    currentStateAt: z.string().nullable(),
   })
   .partial()
   .strict();
@@ -54,6 +78,12 @@ export const newNodeInput = z.object({
   side: z.enum(['left', 'right']).nullable().optional(),
   anchorId: uuid.nullable().optional(),
   offsetDays: offsetDays.nullable().optional(),
+  doneCriteria: sheetFields.doneCriteria.optional(),
+  currentState: sheetFields.currentState.optional(),
+  focus: sheetFields.focus.optional(),
+  standing: sheetFields.standing.optional(),
+  links: sheetFields.links.optional(),
+  metrics: sheetFields.metrics.optional(),
 });
 
 const opBase = { opId: uuid, clientId: z.string().min(1), projectId: uuid, actor, at: z.string() };

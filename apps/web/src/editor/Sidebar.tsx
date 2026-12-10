@@ -8,6 +8,7 @@ import { FIELD_LABEL, KIND_LABEL, copyText, fmtDate, relTime, valueLabel } from 
 import { toast } from '../state/toast';
 import { describeActivity, useNodeActivity } from './activity';
 import { AnchorBlock } from './AnchorBlock';
+import { CommentsBlock, FlagsRow, LibraryLinks, LinksBlock, MetricsBlock, SheetText } from './SheetBlocks';
 
 export function Sidebar() {
   const projectId = useProject((s) => s.projectId);
@@ -175,6 +176,11 @@ export function Sidebar() {
         placeholder="标题"
         aria-label="标题"
       />
+      <FlagsRow node={node} onPatch={(p) => updateNode(node.id, p)} />
+
+      <section data-testid="sheet">
+        <SheetText node={node} onPatch={(p) => updateNode(node.id, p)} />
+      </section>
 
       <section>
         <div className="grid2">
@@ -212,6 +218,7 @@ export function Sidebar() {
         <h4>
           状态
           {hasKids && <span className="note">由子节点推导</span>}
+          {node.standing && <span className="note">常驻目标不会完成</span>}
         </h4>
         <div className="pills">
           {NODE_STATUSES.map((s: NodeStatus) =>
@@ -408,6 +415,26 @@ export function Sidebar() {
           <span>描述（Markdown）</span>
           <textarea className="textarea" value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={commitDesc} />
         </label>
+      </section>
+
+      <section>
+        <h4>指标</h4>
+        <MetricsBlock node={node} onPatch={(p) => updateNode(node.id, p)} />
+      </section>
+
+      <section>
+        <h4>成果物</h4>
+        <LinksBlock node={node} onPatch={(p) => updateNode(node.id, p)} />
+      </section>
+
+      <section>
+        <h4>知识与纪要</h4>
+        <LibraryLinks node={node} />
+      </section>
+
+      <section>
+        <h4>评论</h4>
+        <CommentsBlock node={node} />
       </section>
 
       {!isRoot && node.ownerId && (

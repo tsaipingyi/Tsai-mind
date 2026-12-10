@@ -64,6 +64,8 @@ const SNAKE_TO_CAMEL: Record<string, keyof NodePatch> = {
   date_mode: 'dateMode',
   anchor_id: 'anchorId',
   offset_days: 'offsetDays',
+  done_criteria: 'doneCriteria',
+  current_state: 'currentState',
 };
 
 /** Accept snake_case or camelCase keys in a patch. */
@@ -109,6 +111,10 @@ const patchSchema = z
       .max(3660)
       .nullable()
       .describe('D-n: days before the anchor\'s due date (negative = after). Setting it moves due_date to anchor − n'),
+    done_criteria: z.string().describe('完成标准: what must be true for this to count as done'),
+    current_state: z.string().describe('现状: where things stand now; the time is recorded automatically'),
+    focus: z.boolean().describe('现在该做: listed at the top of 今天'),
+    standing: z.boolean().describe('常驻目标: an ongoing responsibility that never completes and is not rolled up into its parent'),
   })
   .partial();
 

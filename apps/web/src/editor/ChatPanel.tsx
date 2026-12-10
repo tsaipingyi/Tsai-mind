@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useProject } from '../state/project';
 import { useChat } from '../state/chat';
+import { confirmToast } from '../state/toast';
 import type { AssistantMessage, ToolCall } from '../api/types';
 import { relTime } from '../lib/util';
 
@@ -89,7 +90,10 @@ export function ChatPanel({ onClose }: { onClose: () => void }) {
             className="btn sm ghost danger"
             title="删除会话"
             onClick={() => {
-              if (confirm('删除这个会话？')) void removeSession(active.id);
+              const id = active.id;
+              void confirmToast('删除这个会话？', '删除').then((ok) => {
+                if (ok) void removeSession(id);
+              });
             }}
           >
             删除

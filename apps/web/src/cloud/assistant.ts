@@ -60,9 +60,15 @@ export function buildInstructions(server: DemoServer, projectId: string | null, 
     '规则：',
     '- 关键字段（截止日 due_date、开始日 start_date、负责人 owner_id、删除、状态改为 done）需要主人确认：工具会自动把这些改动创建为「待确认」的改动，不会直接生效；告诉用户去「待确认」里确认即可。其它字段直接生效。',
     withTools ? '- 编辑之前先调用 get_tree 拿到最新的大纲；只用大纲里出现的节点 id（方括号里的那串）。' : '- 你现在没有可用的工具，只能根据下面的大纲给建议，不能直接修改项目；需要改动时把具体步骤告诉用户。',
+    withTools ? '- 需要背景时先调用 get_context（上级目标、完成标准、现状、评论、相关的知识和纪要），能读到的不要再问用户。' : '',
+    withTools ? '- 事情有进展就把「现状」写回节点（update_node 的 current_state）；要用户拿主意的事用 add_comment 并设 needs_reply，它会出现在「等我回复」里；确定下来的做法用 save_library_entry 存进知识库。' : '',
+    '- 大纲里 ★ 表示「现在该做」，∞ 表示常驻目标（长期进行、不会完成，用来挂例行和自动产生的任务）。',
     '- 回答简短，用简体中文；用普通段落和「- 」列表，可以用 **粗体**，不要用标题和表格。',
     '- 日期一律写成 YYYY-MM-DD。',
   ];
+  const kept = lines.filter((l) => l !== '');
+  lines.length = 0;
+  lines.push(...kept);
   if (projectId) {
     try {
       const ps = server.proj(projectId);
@@ -70,7 +76,7 @@ export function buildInstructions(server: DemoServer, projectId: string | null, 
       for (const d of ps.deps) deps.set(d.toNode, [...(deps.get(d.toNode) ?? []), d.fromNode]);
       let outline = serializeOutline(ps.store, null, { contacts: server.liveContacts(), year: new Date().getFullYear(), deps, derived: computeRollup(ps.store) });
       if (outline.length > MAX_OUTLINE_CHARS) outline = `${outline.slice(0, MAX_OUTLINE_CHARS)}\n…（大纲太长，已截断）`;
-      lines.push('', `当前项目「${ps.project.name}」（id ${ps.project.id}）的大纲，每行是：标题 [节点id] @负责人 开始–截止 状态 进度%：`, outline);
+      lines.push('', `当前项目「${ps.project.name}」（id ${ps.project.id}）的大纲，每行是：标题 [节点id] @负责人 开始–截止 状态 进度%（标题前的 ★ 表示现在该做，∞ 表示常驻目标）：`, outline);
     } catch {
       /* project gone */
     }
@@ -98,6 +104,8 @@ export function buildTurns(instructions: string, history: AssistantMessage[], us
 export class SampleAssistant implements AssistantDriver {
   private sampleP: Promise<Sample | null>;
   private toolsAvailable: boolean | null = null;
+  /** how many tools one request may carry (the tools are ordered most important first) */
+  private maxTools = Infinity;
   private granted = true;
 
   constructor(private server: DemoServer) {
@@ -111,6 +119,7 @@ export class SampleAssistant implements AssistantDriver {
       try {
         const lim = await sample.limits();
         this.toolsAvailable = !!lim?.tools;
+        if (lim?.tools && Number.isFinite(lim.tools.maxCount) && lim.tools.maxCount > 0) this.maxTools = lim.tools.maxCount;
       } catch {
         return { configured: false, model: CLOUD_MODEL, message: UNAVAILABLE };
       }
@@ -127,7 +136,7 @@ export class SampleAssistant implements AssistantDriver {
       ? buildTools(this.server, (name, input, result) => {
           toolCalls.push({ name, input, resultText: JSON.stringify(result, null, 2) });
           req.emit('tool', { name, input, result });
-        })
+        }).slice(0, this.maxTools)
       : undefined;
     const turns = buildTurns(buildInstructions(this.server, req.projectId, !!tools), req.history, req.userText);
     const ctl = new AbortController();

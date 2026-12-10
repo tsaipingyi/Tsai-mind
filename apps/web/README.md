@@ -109,6 +109,8 @@ pnpm --filter @tsai-mind/web build
 pnpm --filter @tsai-mind/web e2e      # Playwright 冒烟测试，用 page.route 模拟后端，截图到 e2e/out/
 pnpm --filter @tsai-mind/web build:demo && python3 -m http.server 8765 -d dist-demo &  # 然后 node e2e/demo.mjs
 pnpm --filter @tsai-mind/web build:cloud && pnpm --filter @tsai-mind/web e2e:cloud
+node e2e/sheet.mjs                     # 同一个云端包：目标卡、评论、资料库、摘要、投递箱（在 apps/web 下运行）
+node e2e/upgrade.mjs <上一版的 dist-cloud/index.html>   # 新旧两版共用一份数据：旧数据原样读出、打开不改写、旧版页面不丢新字段和评论
 ```
 
 冒烟测试覆盖：导图（建节点、指派、命令面板、拖动改父节点、撤销）、大纲、甘特（条 / 依赖 / 延误渲染，拖条和拖端点各发一条 `update_node`，侧栏依赖增删和循环禁用）、按人看板（列、卡片、拖卡片改负责人、筛选）、Claude 面板（模拟的 SSE 流、工具小片、项目重载）、导出下载、打印页、设置页（`PATCH /api/me`、令牌列表）。截图：`mindmap.png`、`outline.png`、`gantt.png`、`board.png`、`chat.png`、`print.png`、`settings.png`、`today.png`、`projects.png`。

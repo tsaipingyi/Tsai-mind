@@ -13,4 +13,14 @@ export const CLOUD_DOCS = {
   contacts: 'meta/contacts',
   projects: 'projects',
   chats: 'chats',
+  /** knowledge and minutes, one flat document per entry */
+  library: 'library',
+  comments: 'comments',
+  /** edit requests from Claude sessions outside the page; applied here, outcome written back */
+  inbox: 'inbox',
+  /** derived, read-only summaries for Claude: digest/now and digest/<projectId> */
+  digest: 'digest',
+  digestNow: 'digest/now',
+  /** how a Claude session reads and writes all of the above */
+  guide: 'meta/guide',
 } as const;

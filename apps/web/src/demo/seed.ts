@@ -3,7 +3,7 @@
  * always has 逾期 / 今天到期 / 明天到期 / 该催的 entries and one pending change from Claude.
  */
 import { TreeStore, addDays, planOps, parseOutline, rankBetween, shortDate } from '@tsai-mind/core';
-import type { Change, Contact, Dependency, Project, TNode } from '@tsai-mind/core';
+import type { Change, Contact, Dependency, LibraryEntry, NodeComment, Project, TNode } from '@tsai-mind/core';
 import type { Account, Activity, AssistantMessage, AssistantSession, PlanBatch, TokenSummary } from '../api/types';
 
 export interface SeedProject {
@@ -11,6 +11,7 @@ export interface SeedProject {
   nodes: TNode[];
   deps: Dependency[];
   activity: Activity[];
+  comments?: NodeComment[];
 }
 
 export interface Seed {
@@ -22,6 +23,7 @@ export interface Seed {
   batches: PlanBatch[];
   sessions: AssistantSession[];
   messages: Map<string, AssistantMessage[]>;
+  library?: LibraryEntry[];
 }
 
 export const CONTACT_LIN = 'c_lin';
@@ -94,13 +96,39 @@ export function buildSeed(today: string): Seed {
   const rDev = rankSeq();
   const rTest = rankSeq();
   const p1nodes: TNode[] = [
-    n1({ id: 'p1_root', parentId: null, rank: r1(), title: '官网改版', kind: 'goal', description: '新官网上线：新视觉、新架构、接口全部换成 v2。' }),
+    n1({
+      id: 'p1_root',
+      parentId: null,
+      rank: r1(),
+      title: '官网改版',
+      kind: 'goal',
+      description: '新官网上线：新视觉、新架构、接口全部换成 v2。',
+      doneCriteria: '新官网替换旧站，稳定运行一周\n接口全部切到 v2，旧接口下线',
+      currentState: '设计已完成；开发卡在接口联调，在等后端 v2 接口。',
+      currentStateAt: at(2, 11),
+      links: [{ title: '设计稿', href: 'https://example.com/design/site-v2' }],
+      metrics: [
+        {
+          id: 'm_demo_pages',
+          name: '完成页面',
+          unit: '页',
+          target: 12,
+          value: 7,
+          updatedAt: at(1, 15),
+          history: [
+            { date: d(-14), value: 3 },
+            { date: d(-7), value: 5 },
+            { date: d(-1), value: 7 },
+          ],
+        },
+      ],
+    }),
     n1({ id: 'p1_design', parentId: 'p1_root', rank: r1(), title: '设计', ownerId: CONTACT_LIN }),
     n1({ id: 'p1_visual', parentId: 'p1_design', rank: rDesign(), title: '视觉稿', ownerId: CONTACT_LIN, startDate: d(-30), dueDate: d(-23), status: 'done', progress: 100, estimateHours: 32 }),
     n1({ id: 'p1_proto', parentId: 'p1_design', rank: rDesign(), title: '交互原型', ownerId: CONTACT_LIN, startDate: d(-26), dueDate: d(-19), status: 'done', progress: 100, estimateHours: 24 }),
     n1({ id: 'p1_dev', parentId: 'p1_root', rank: r1(), title: '开发', ownerId: CONTACT_WANG }),
     n1({ id: 'p1_fe', parentId: 'p1_dev', rank: rDev(), title: '前端页面', ownerId: CONTACT_WANG, startDate: d(-20), dueDate: d(1), status: 'in_progress', progress: 60, estimateHours: 40, version: 3 }),
-    n1({ id: API_NODE, parentId: 'p1_dev', rank: rDev(), title: '接口联调', ownerId: CONTACT_CHEN, startDate: d(-13), dueDate: d(-5), status: 'blocked', progress: 10, estimateHours: 24, version: 2, description: '等后端 v2 接口；先用 mock 数据联调列表页。' }),
+    n1({ id: API_NODE, parentId: 'p1_dev', rank: rDev(), title: '接口联调', ownerId: CONTACT_CHEN, startDate: d(-13), dueDate: d(-5), status: 'blocked', progress: 10, estimateHours: 24, version: 2, description: '等后端 v2 接口；先用 mock 数据联调列表页。', focus: true }),
     n1({ id: 'p1_track', parentId: 'p1_dev', rank: rDev(), title: '埋点接入', ownerId: CONTACT_WANG, startDate: d(-3), dueDate: d(0), estimateHours: 8, priority: 2 }),
     n1({ id: 'p1_test', parentId: 'p1_root', rank: r1(), title: '测试', startDate: d(2), dueDate: d(20), estimateHours: 16 }),
     n1({ id: 'p1_regress', parentId: 'p1_test', rank: rTest(), title: '回归测试', ownerId: CONTACT_WANG, startDate: d(10), dueDate: d(20), estimateHours: 12 }),
@@ -200,12 +228,22 @@ export function buildSeed(today: string): Seed {
     tokens,
     contacts,
     projects: [
-      { project: { id: P1, name: '官网改版', rootNodeId: 'p1_root', createdAt: at(31), archivedAt: null }, nodes: p1nodes, deps: p1deps, activity: p1activity },
+      {
+        project: { id: P1, name: '官网改版', rootNodeId: 'p1_root', createdAt: at(31), archivedAt: null },
+        nodes: p1nodes,
+        deps: p1deps,
+        activity: p1activity,
+        comments: [{ id: 'cm_demo_1', nodeId: API_NODE, author: 'claude', body: '后端说 v2 接口要晚 3 天。截止日顺延到下周三，还是先砍掉详情页的联调？', needsReply: true, replyTo: null, resolvedAt: null, createdAt: hoursAgo(3) }],
+      },
       { project: { id: P2, name: 'Q4 产品规划', rootNodeId: 'p2_root', createdAt: at(12), archivedAt: null }, nodes: p2nodes, deps: [], activity: p2activity },
     ],
     changes: [change],
     batches: [batch],
     sessions,
     messages,
+    library: [
+      { id: 'lib_demo_k1', type: 'knowledge', title: '联调约定：先 mock 后真接口', body: '- 列表页先用 mock 数据联调，接口出来后只换数据源\n- 字段命名以 v2 文档为准，前端不做兼容层', date: d(-6), tags: ['开发', '约定'], people: '', nodeId: API_NODE, projectId: P1, source: 'user', createdAt: at(6), updatedAt: at(6) },
+      { id: 'lib_demo_m1', type: 'minutes', title: '周三例会', body: '结论\n- 后端 v2 接口延后 3 天\n- 埋点方案按王芳的版本\n\n待办\n- 陈小明：周五前给出接口联调的新日期', date: d(-2), tags: ['例会'], people: '王芳、陈小明', nodeId: null, projectId: P1, source: 'user', createdAt: at(2), updatedAt: at(2) },
+    ],
   };
 }

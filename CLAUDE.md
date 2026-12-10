@@ -15,5 +15,8 @@ Single-user, mind-map-first project manager. Design docs live in `docs/` (DESIGN
 - UI text is Simplified Chinese. Dates are `YYYY-MM-DD` strings end to end.
 - Commands: `pnpm install`, `pnpm typecheck`, `pnpm test`, `pnpm dev:server`, `pnpm dev:web`.
 
+## Goal sheets, comments, library, digests, inbox
+Nodes carry a goal sheet (doneCriteria, currentState, focus, standing, links, metrics — raw fields, same ops and undo). Comments live in `comments/<projectId>` (apart from the project document, which older pages write whole); knowledge and minutes are flat `library/<id>` documents. The cloud page also writes derived `digest/*` documents and applies `inbox/<id>` edit requests from Claude sessions (core `digest.ts`, `inbox.ts`; DESIGN.md §13). Server edition: the node fields only (migration 006).
+
 ## Cloud edition (no server)
 The owner uses the app as a claude.ai artifact (`apps/web` cloud build, `pnpm --filter @tsai-mind/web build:cloud`). Its data is the artifact database. To read or change the owner's plans from a Claude Code session, follow `.claude/skills/tsai-mind/SKILL.md` (scripts in `scripts/cloud-*.mjs`).

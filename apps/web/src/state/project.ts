@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { TreeStore, computeCriticalPath, computeRollup, findDependencySlips, rankBetween } from '@tsai-mind/core';
-import type { Change, Contact, Dependency, Derived, NewNodeInput, NodePatch, Op, Project, TNode } from '@tsai-mind/core';
+import { TreeStore, addComment as appendComment, computeCriticalPath, computeRollup, findDependencySlips, rankBetween, resolveComment as closeComment } from '@tsai-mind/core';
+import type { Change, Contact, Dependency, Derived, NewNodeInput, NodeComment, NodePatch, Op, Project, TNode } from '@tsai-mind/core';
 import { api, errorMessage } from '../api/client';
 import type { PlanBatch, Slip } from '../api/types';
 import { onRealtime, onRealtimeOpen } from '../api/realtime';
@@ -24,6 +24,8 @@ interface ProjectState {
   pending: Change[];
   batches: PlanBatch[];
   dependencies: Dependency[];
+  /** comments on this project's nodes, oldest first (empty against a server without comments) */
+  comments: NodeComment[];
   /** root-first chain of node ids (server value on load, recomputed locally after every edit) */
   criticalPath: string[];
   slips: Slip[];
@@ -72,6 +74,11 @@ interface ProjectState {
   applyBatch: (id: string) => Promise<void>;
   discardBatch: (id: string) => Promise<void>;
   nudge: (nodeId: string) => Promise<string | null>;
+
+  /** Comment on a node; `needsReply` hands it to Claude, `replyTo` answers (and closes) a question. */
+  addComment: (nodeId: string, body: string, opts?: { needsReply?: boolean; replyTo?: string | null }) => Promise<boolean>;
+  resolveComment: (id: string) => Promise<void>;
+  deleteComment: (id: string) => Promise<void>;
 
   addDependency: (fromNode: string, toNode: string) => Promise<boolean>;
   removeDependency: (fromNode: string, toNode: string) => Promise<boolean>;
@@ -213,6 +220,7 @@ export const useProject = create<ProjectState>((set, get) => {
         contacts: d.contacts,
         pending: d.pendingChanges.filter((c) => c.status === 'pending'),
         dependencies: d.dependencies ?? [],
+        comments: d.comments ?? [],
         serverSeq: d.serverSeq,
         loading: false,
         error: null,
@@ -255,6 +263,7 @@ export const useProject = create<ProjectState>((set, get) => {
     pending: [],
     batches: [],
     dependencies: [],
+    comments: [],
     criticalPath: [],
     slips: [],
     serverSeq: 0,
@@ -279,7 +288,7 @@ export const useProject = create<ProjectState>((set, get) => {
     unload: () => {
       loadSeq++;
       queue = [];
-      set({ projectId: null, project: null, store: new TreeStore(), derived: new Map(), selectedId: null, editingId: null, batches: [], pending: [], dependencies: [], criticalPath: [], slips: [] });
+      set({ projectId: null, project: null, store: new TreeStore(), derived: new Map(), selectedId: null, editingId: null, batches: [], pending: [], dependencies: [], comments: [], criticalPath: [], slips: [] });
     },
 
     select: (id) => set({ selectedId: id, editingId: get().editingId === id ? get().editingId : null }),
@@ -443,6 +452,35 @@ export const useProject = create<ProjectState>((set, get) => {
         toast('草案已丢弃');
       } catch (e) {
         toast(`丢弃失败：${errorMessage(e)}`, 'error');
+      }
+    },
+
+    addComment: async (nodeId, body, opts = {}) => {
+      try {
+        const c = await api.addComment(nodeId, { body, needsReply: opts.needsReply, replyTo: opts.replyTo ?? null });
+        set({ comments: appendComment(get().comments, c) });
+        return true;
+      } catch (e) {
+        toast(`评论没发出去：${errorMessage(e)}`, 'error');
+        return false;
+      }
+    },
+
+    resolveComment: async (id) => {
+      try {
+        await api.resolveComment(id);
+        set({ comments: closeComment(get().comments, id, new Date().toISOString()) });
+      } catch (e) {
+        toast(`操作失败：${errorMessage(e)}`, 'error');
+      }
+    },
+
+    deleteComment: async (id) => {
+      try {
+        await api.deleteComment(id);
+        set({ comments: get().comments.filter((c) => c.id !== id) });
+      } catch (e) {
+        toast(`删除失败：${errorMessage(e)}`, 'error');
       }
     },
 
